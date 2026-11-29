@@ -19,6 +19,8 @@ struct AppState {
     candidates: Mutex<HashMap<u64, Candidate>>,
     cancel: Mutex<Arc<AtomicBool>>,
     scan_id: std::sync::atomic::AtomicU64,
+    #[cfg(windows)]
+    cleanup: Mutex<(u32, Option<devclean_core::cleanup::Scan>)>,
 }
 
 #[derive(Serialize, Clone)]
@@ -289,12 +291,77 @@ async fn clean_caches(ids: Vec<String>) -> Vec<CacheResult> {
 }
 
 #[tauri::command]
+async fn scan_cleanup(state: State<'_, Arc<AppState>>) -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    {
+        let state = Arc::clone(state.inner());
+        return tauri::async_runtime::spawn_blocking(move || {
+            let mut current = state.cleanup.lock().map_err(|_| "Could not access the cleanup scan.")?;
+            let scan = devclean_core::cleanup::scan();
+            current.0 = current.0.wrapping_add(1);
+            let result = serde_json::json!({
+                "scanId": current.0,
+                "items": scan.items().collect::<Vec<_>>(),
+                "notices": scan.notices,
+            });
+            current.1 = Some(scan);
+            Ok(result)
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = state;
+        Err("PC Cleanup is available on Windows.".into())
+    }
+}
+
+#[tauri::command]
+async fn run_cleanup(scan_id: u32, ids: Vec<usize>, state: State<'_, Arc<AppState>>) -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    {
+        let state = Arc::clone(state.inner());
+        return tauri::async_runtime::spawn_blocking(move || {
+            let mut current = state.cleanup.lock().map_err(|_| "Could not access the cleanup scan.")?;
+            if current.0 != scan_id {
+                return Err("This cleanup scan has expired. Scan again to continue.".into());
+            }
+            let scan = current.1.take().ok_or("Scan again to continue.")?;
+            let report = scan.clean(ids)?;
+            serde_json::to_value(report).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (scan_id, ids, state);
+        Err("PC Cleanup is available on Windows.".into())
+    }
+}
+
+#[tauri::command]
 fn reveal(path: String) {
     let p = std::path::Path::new(&path);
     if p.is_absolute() && p.exists() {
         // `/select,` highlights the item in its parent folder.
         let _ = std::process::Command::new("explorer").arg(format!("/select,{}", p.display())).spawn();
     }
+}
+
+#[tauri::command]
+fn open_recycle_bin() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg("shell:RecycleBinFolder")
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Could not open the Recycle Bin: {error}"))
+    }
+    #[cfg(not(windows))]
+    Err("The Recycle Bin is available on Windows.".into())
 }
 
 #[tauri::command]
@@ -339,6 +406,9 @@ fn main() {
             delete_items,
             list_caches,
             clean_caches,
+            scan_cleanup,
+            run_cleanup,
+            open_recycle_bin,
             reveal,
             list_drives
         ])

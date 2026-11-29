@@ -8,6 +8,7 @@ import { TitleBar } from './components/TitleBar.jsx';
 import { TargetBar } from './components/TargetBar.jsx';
 import { ProjectsView } from './components/ProjectsView.jsx';
 import { CachesView } from './components/CachesView.jsx';
+import { CleanupView } from './components/CleanupView.jsx';
 import { ConfirmDialog } from './components/ConfirmDialog.jsx';
 import { DeletePanel } from './components/DeletePanel.jsx';
 import { bytes } from './lib/format.js';
@@ -22,13 +23,14 @@ export default function App() {
   const [pending, setPending] = useState(null); // items awaiting confirmation
   const [panelHidden, setPanelHidden] = useState(false);
   const [toast, setToast] = useState(null);
+  const [pcCleaning, setPcCleaning] = useState(false);
   const { items, scanId, progress, start, cancel, removeIds } = useScan();
   const { drives, baseline, refresh: refreshDrives } = useDrives();
   const { job, start: startDelete, clear: clearDelete } = useDelete();
 
   const deleting = job !== null && job.phase !== 'done';
-  const deletingRef = useRef(deleting);
-  deletingRef.current = deleting;
+  const deletingRef = useRef(false);
+  deletingRef.current = deleting || pcCleaning;
 
   // Auto-dismiss: a timer is an external side effect bound to the toast's lifetime.
   useEffect(() => {
@@ -102,8 +104,7 @@ export default function App() {
     <div className="app">
       <TitleBar>
         <div className="brand">
-          <h1>devClean</h1>
-          <span className="dim">re-creatable dev artifacts only</span>
+          <h1>devCleanup</h1>
         </div>
         <div className="stats">
           {scanning && (
@@ -143,6 +144,9 @@ export default function App() {
         <button className={tab === 'caches' ? 'on' : ''} onClick={() => setTab('caches')}>
           Global caches
         </button>
+        <button className={tab === 'cleanup' ? 'on' : ''} onClick={() => setTab('cleanup')}>
+          PC Cleanup
+        </button>
         {/* Minimized delete panel: a live pill that reopens it. */}
         {job && panelHidden && (
           <button className="del-pill" onClick={() => setPanelHidden(false)}>
@@ -155,18 +159,21 @@ export default function App() {
       </nav>
 
       <main className="content">
-        {/* Both views stay mounted: switching tabs keeps filters and selection. */}
+        {/* Switching tabs preserves the current results and selection. */}
         <div className="view" hidden={tab !== 'projects'}>
           <ProjectsView
             items={items}
             scanId={scanId}
             progress={progress}
-            busy={deleting}
+            busy={deleting || pcCleaning}
             onDelete={setPending}
           />
         </div>
         <div className="view" hidden={tab !== 'caches'}>
           <CachesView onToast={setToast} onCleaned={refreshDrives} />
+        </div>
+        <div className="view" hidden={tab !== 'cleanup'}>
+          <CleanupView cleaning={pcCleaning} projectDeleting={deleting} onCleaning={setPcCleaning} onCleaned={refreshDrives} />
         </div>
       </main>
 

@@ -2,7 +2,10 @@ import { useEffect, useRef } from 'react';
 import { bytes } from '../lib/format.js';
 
 /** Native <dialog>: focus trap, Esc-to-close and backdrop for free. */
-export function ConfirmDialog({ items, onConfirm, onClose }) {
+export function ConfirmDialog({
+  items, onConfirm, onClose, itemLabel = 'folder', warning, title,
+  actionLabel = 'Delete permanently', danger = true,
+}) {
   const ref = useRef(null);
 
   // showModal() is an imperative DOM API; syncing it with mount is what effects are for.
@@ -19,14 +22,13 @@ export function ConfirmDialog({ items, onConfirm, onClose }) {
 
   return (
     <dialog ref={ref} className="confirm" onClose={onClose}>
-      <h2>
-        Delete {items.length} folder{items.length > 1 ? 's' : ''} · {bytes(total)}
-      </h2>
+      <h2>{title ?? `Delete ${items.length} ${itemLabel}${items.length > 1 ? 's' : ''} · ${bytes(total)}`}</h2>
       <p className="dim">
-        {Object.entries(byTier)
+        {warning ?? (<>{Object.entries(byTier)
           .map(([t, n]) => `${n} ${t}`)
           .join(' · ')}{' '}
         — permanent, not sent to the Recycle Bin. Each one is re-creatable with its restore command.
+        </>)}
       </p>
       <ul>
         {top.map((it) => (
@@ -42,8 +44,8 @@ export function ConfirmDialog({ items, onConfirm, onClose }) {
         <button className="btn ghost" onClick={() => ref.current.close()} autoFocus>
           Cancel
         </button>
-        <button className="btn danger" onClick={onConfirm}>
-          Delete permanently
+        <button className={`btn ${danger ? 'danger' : 'primary'}`} onClick={onConfirm}>
+          {actionLabel}
         </button>
       </div>
     </dialog>

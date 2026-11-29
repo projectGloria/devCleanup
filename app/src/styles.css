@@ -173,6 +173,18 @@ input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px;
 .cache { display: grid; grid-template-columns: 28px 1fr 100px; gap: 8px; align-items: center; padding: 8px 20px; cursor: pointer; }
 .cache:hover { background: var(--panel); }
 .cache:not(.sel) .main, .cache:not(.sel) .size { opacity: .5; }
+.cleanup-group, .cleanup-result { padding: 10px 20px; }
+.cleanup-group h2 { margin: 0 0 4px; font-size: 14px; }
+.cleanup-group p, .cleanup-result p { margin: 0 0 4px; }
+.cleanup-result details { margin-top: 6px; overflow-wrap: anywhere; }
+.cleanup-result summary { cursor: pointer; }
+.cleanup-section .cache:not(.sel) .main, .cleanup-section .cache:not(.sel) .size { opacity: 1; }
+.cleanup-group, .cleanup-bar-actions, .cleanup-item-actions { display: flex; align-items: center; gap: 8px; }
+.cleanup-group { justify-content: space-between; }
+.cleanup-bar-actions { flex-wrap: wrap; }
+.cleanup-item { grid-template-columns: 28px minmax(0, 1fr) auto; cursor: default; }
+.cleanup-item .main { cursor: pointer; }
+.cleanup-item-actions .size { min-width: 72px; text-align: right; }
 
 /* ── dialog / toast ───────────────────── */
 .confirm {

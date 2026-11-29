@@ -39,7 +39,7 @@ Reclaim gigabytes of re-creatable `node_modules`, `target`, `.venv`, build outpu
 
 Developer drives accumulate gigabytes of regenerable build outputs, virtual environments, and global package stores (`node_modules`, Rust `target/`, Python `.venv`, `.NET` `bin`/`obj`, Unity `Library`, and package caches). Generic disk cleaners either ignore developer directories or match names like `build` and `dist` blindly.
 
-**devClean** pairs a multi-threaded Rust scanner (`devclean-core`) with an embedded declarative rule table ([`rules.toml`](rules.toml)). Every candidate must satisfy project-marker checks and in-process Git verification before it can be staged for removal. It ships as both a frameless Windows desktop app (Tauri v2 + React 19) and a standalone CLI (`devclean.exe`) with zero external runtime dependencies.
+**devClean** pairs a multi-threaded Rust scanner (`devclean-core`) with an embedded declarative rule table ([`rules.toml`](rules.toml)). The project scanner checks project markers and Git status before a candidate can be staged for removal. It ships as both a frameless Windows desktop app (Tauri v2 + React 19) and a standalone CLI (`devclean.exe`) with zero external runtime dependencies.
 
 ## Features
 
@@ -49,6 +49,7 @@ Developer drives accumulate gigabytes of regenerable build outputs, virtual envi
 - **Instant atomic staging + background purge**: Renames target folders in-place to `<name>.<pid>-<nanos>.devclean-trash` in a single metadata operation, then purges files in parallel at background I/O priority while reporting live progress and free-space gains.
 - **Categorized exploration**: Group scan results by folder tree, ecosystem, or artifact type with proportional size bars, age filters (`≥ 7d` to `≥ 180d`), and path search.
 - **25 global toolchain caches**: Detects and cleans npm, pnpm, Yarn, Bun, Cargo, pip, uv, Poetry, NuGet, Gradle, Maven, Go, Playwright, JetBrains, VS Code, Hugging Face, and more—delegating to the native CLI when available on `PATH`.
+- **PC Cleanup** previews old temporary files, downloaded installers, the DirectX shader cache, and the Recycle Bin.
 - **Desktop GUI + scriptable CLI**: Use the interactive Tauri app for visual inspection or `devclean.exe` (with `--json` and `--yes` flags) for scheduled maintenance.
 
 ## Screenshots
@@ -189,6 +190,15 @@ Download the latest binaries from [GitHub Releases](https://github.com/projectGl
 3. Filter by tier (`Safe`, `Rebuild`, `Heavy`), ecosystem, untouched age, or path—or toggle **Categorize** to inspect space usage by folder, ecosystem, or type.
 4. Click **Delete** to review the confirmation dialog (including each item's restore command) and start atomic stage-and-purge removal.
 5. Switch to **Global caches** and click **Detect caches** to measure and clean system-wide package stores.
+
+### PC Cleanup
+
+Open **PC Cleanup**, scan, and select what to remove. All selections require confirmation.
+
+- **Temporary files** covers the standard user Temp folder (normally `%TEMP%`) after 24 hours and Windows Temp after seven days. Cleanup keeps the folders and skips locked, changed, and linked files.
+- **Downloaded installers** lists likely installer files at least seven days old in the standard Downloads folder. Selected installers move to the Windows Recycle Bin, where they remain recoverable and still use disk space. Windows Installer and application package caches are outside this scan.
+- **DirectX shader cache** covers eligible cache files older than 24 hours in the current user's DirectX cache. Select it separately. Games and graphics apps may take longer to load the next time they rebuild shaders.
+- **Recycle Bin** can open for review or permanently empty the current user's bin across all drives. Move installers and empty the bin in separate runs.
 
 ### Command-line interface (`devclean`)
 

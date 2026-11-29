@@ -1,6 +1,8 @@
 //! devclean core: find and delete re-creatable development artifacts.
 
 pub mod caches;
+#[cfg(windows)]
+pub mod cleanup;
 pub mod excludes;
 pub mod fsutil;
 pub mod git;
