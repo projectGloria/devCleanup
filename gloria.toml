@@ -1,6 +1,6 @@
 id            = "devCleanup"
 name          = "devCleanup"
-version       = "1.0.1"
+version       = "1.0.2"
 main_exe      = "devclean-app.exe"
 icon          = "app/src-tauri/icons/icon.ico"
 accent        = "#3b82f6"
