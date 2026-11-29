@@ -1,7 +1,7 @@
 id            = "devCleanup"
 name          = "devCleanup"
 version       = "1.0.2"
-main_exe      = "devclean-app.exe"
+main_exe      = "DevCleanup.exe"
 icon          = "app/src-tauri/icons/icon.ico"
 accent        = "#3b82f6"
 description   = "Developer disk cleaner for build caches"
