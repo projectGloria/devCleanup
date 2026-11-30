@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/icon.png" alt="devClean icon" width="112" height="112" />
+<img src="devCleanup.png" alt="devCleanup icon" width="112" height="112" />
 
 # devClean
 

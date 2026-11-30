@@ -1,3 +1,4 @@
+import { Icon, TIER_ICONS } from './Icon.jsx';
 import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { bytes } from '../lib/format.js';
@@ -43,11 +44,13 @@ export function CachesView({ onToast, onCleaned }) {
   if (caches === null) {
     return (
       <div className="caches-intro">
+        <Icon name="archive" className="view-icon" />
         <p>
           Global package-manager and toolchain caches (npm, pnpm, Cargo, NuGet, Gradle, pip, Go, Playwright…).
           Everything here re-downloads on demand.
         </p>
         <button className="btn primary" onClick={detect} disabled={busy}>
+          <Icon name={busy ? 'activity' : 'search'} />
           {busy ? 'Measuring…' : 'Detect caches'}
         </button>
       </div>
@@ -57,7 +60,7 @@ export function CachesView({ onToast, onCleaned }) {
   return (
     <>
       <div className="cache-list">
-        {caches.length === 0 && <div className="empty">No caches found.</div>}
+        {caches.length === 0 && <div className="empty"><span className="icon-label"><Icon name="archive" /> No caches found.</span></div>}
         {caches.map((c) => (
           <label key={c.id} className={`cache ${isSelected(c) ? 'sel' : ''}`}>
             <input
@@ -67,7 +70,7 @@ export function CachesView({ onToast, onCleaned }) {
             />
             <div className="main">
               <div className="name">
-                <span className={`badge ${c.tier}`}>{c.tier}</span>
+                <span className={`badge ${c.tier}`}><Icon name={TIER_ICONS[c.tier]} />{c.tier}</span>
                 <b>{c.name}</b>
                 <span className="eco">{c.method}</span>
               </div>
@@ -79,9 +82,10 @@ export function CachesView({ onToast, onCleaned }) {
       </div>
       <footer className="bar">
         <button className="btn ghost" onClick={detect} disabled={busy}>
-          Re-measure
+          <Icon name="refresh" /> Re-measure
         </button>
         <button className="btn danger" disabled={busy || chosen.length === 0} onClick={() => setConfirming(true)}>
+          <Icon name={busy ? 'activity' : 'broom'} />
           {busy ? 'Working…' : `Clean ${bytes(chosenBytes)}`}
         </button>
       </footer>

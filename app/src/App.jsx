@@ -1,3 +1,4 @@
+import { Icon } from './components/Icon.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { confirm } from '@tauri-apps/plugin-dialog';
@@ -12,6 +13,7 @@ import { CleanupView } from './components/CleanupView.jsx';
 import { ConfirmDialog } from './components/ConfirmDialog.jsx';
 import { DeletePanel } from './components/DeletePanel.jsx';
 import { bytes } from './lib/format.js';
+import appIcon from '../src-tauri/icons/32x32.png';
 
 // Free-space re-read cadence while files are being removed. GetDiskFreeSpaceExW is a
 // cheap kernel query, so twice a second is nothing — and it makes the drive meters move.
@@ -104,6 +106,7 @@ export default function App() {
     <div className="app">
       <TitleBar>
         <div className="brand">
+          <img src={appIcon} width="20" height="20" alt="" />
           <h1>devCleanup</h1>
         </div>
         <div className="stats">
@@ -115,12 +118,13 @@ export default function App() {
           )}
           {(progress.status === 'done' || progress.status === 'cancelled') && (
             <>
+              <Icon name={progress.status === 'cancelled' ? 'stop' : 'check'} />
               {progress.status === 'cancelled' ? 'Cancelled · ' : ''}
               {progress.dirs.toLocaleString()} dirs in {(progress.ms / 1000).toFixed(2)}s ·{' '}
               <b>{bytes(total)}</b> reclaimable
             </>
           )}
-          {progress.status === 'error' && <span className="err">{progress.error}</span>}
+          {progress.status === 'error' && <span className="err icon-label"><Icon name="warning" />{progress.error}</span>}
         </div>
       </TitleBar>
 
@@ -139,20 +143,21 @@ export default function App() {
 
       <nav className="tabs">
         <button className={tab === 'projects' ? 'on' : ''} onClick={() => setTab('projects')}>
-          Projects {items.length > 0 && <small>{items.length}</small>}
+          <Icon name="folder" /> Projects {items.length > 0 && <small>{items.length}</small>}
         </button>
         <button className={tab === 'caches' ? 'on' : ''} onClick={() => setTab('caches')}>
-          Global caches
+          <Icon name="archive" /> Global caches
         </button>
         <button className={tab === 'cleanup' ? 'on' : ''} onClick={() => setTab('cleanup')}>
-          PC Cleanup
+          <Icon name="broom" /> PC Cleanup
         </button>
         {/* Minimized delete panel: a live pill that reopens it. */}
         {job && panelHidden && (
           <button className="del-pill" onClick={() => setPanelHidden(false)}>
             <i style={{ width: `${job.totalFiles ? Math.min(1, job.files / job.totalFiles) * 100 : 0}%` }} />
-            <span>
-              {deleting ? `Deleting · ${bytes(job.freed)} freed` : `✓ Freed ${bytes(job.freed)}`}
+            <span className="icon-label">
+              <Icon name={deleting ? 'activity' : 'check'} />
+              {deleting ? `Deleting · ${bytes(job.freed)} freed` : `Freed ${bytes(job.freed)}`}
             </span>
           </button>
         )}
@@ -185,7 +190,7 @@ export default function App() {
           would read a stale `panelHidden`. The open panel already shows the result. */}
       {toast && !(job && !panelHidden) && (
         <div className="toast" onClick={() => setToast(null)}>
-          {toast}
+          <Icon name="info" /> {toast}
         </div>
       )}
     </div>

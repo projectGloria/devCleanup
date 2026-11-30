@@ -26,6 +26,15 @@ button, input, select { font: inherit; color: inherit; }
 .r { text-align: right; }
 [hidden] { display: none !important; }
 
+.ui-icon {
+  display: inline-block; width: 1.15em; height: 1.15em; flex: none;
+  vertical-align: -.2em; pointer-events: none;
+}
+.icon-label, .btn, .tabs button, .cat-toggle, .modes button, .link,
+.badge, .drive.add, .chip button, .caption button, button.icon {
+  display: inline-flex; align-items: center; gap: 6px;
+}
+
 .app { display: flex; flex-direction: column; height: 100%; }
 
 /* ── title bar (custom; window is undecorated) ── */
@@ -40,12 +49,14 @@ button, input, select { font: inherit; color: inherit; }
 .caption { display: flex; align-self: stretch; }
 .caption button {
   width: 46px; border: 0; background: transparent; color: var(--text); cursor: default;
-  font: 10px 'Segoe Fluent Icons', 'Segoe MDL2 Assets'; transition: background .1s;
+  justify-content: center; transition: background .1s;
 }
+.caption .ui-icon { width: 13px; height: 13px; }
 .caption button:hover { background: rgb(255 255 255 / .08); }
 .caption button:active { background: rgb(255 255 255 / .05); }
 .caption .close:hover { background: #c42b1c; color: #fff; }
-.brand { display: flex; align-items: baseline; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 8px; }
+.brand img { border-radius: 4px; }
 .brand h1 {
   margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -0.02em;
   background: linear-gradient(90deg, var(--accent), var(--accent-2));
@@ -72,6 +83,8 @@ button, input, select { font: inherit; color: inherit; }
 .drive.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 .drive:disabled { opacity: .55; cursor: default; }
 .drive .letter { grid-row: span 2; font-size: 18px; font-weight: 600; }
+.drive .letter .ui-icon { width: 16px; height: 16px; color: var(--dim); }
+.drive.on .letter .ui-icon { color: var(--accent); }
 .drive .usage { height: 5px; background: var(--line); border-radius: 3px; overflow: hidden; }
 .drive .usage i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
 .drive .free { font-size: 11px; color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -84,18 +97,19 @@ button, input, select { font: inherit; color: inherit; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .chip button { background: none; border: 0; cursor: pointer; color: var(--dim); padding: 0 6px; }
+.chip-path { overflow: hidden; text-overflow: ellipsis; }
 .scan-actions { grid-row: 1; grid-column: 2; }
 
 /* ── buttons ──────────────────────────── */
 .btn {
   border: 1px solid var(--line); background: var(--panel-2); padding: 9px 18px;
-  border-radius: var(--radius); cursor: pointer; font-weight: 600; white-space: nowrap;
+  border-radius: var(--radius); cursor: pointer; font-weight: 600; white-space: nowrap; justify-content: center;
 }
 .btn:disabled { opacity: .45; cursor: default; }
 .btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border: 0; color: #fff; }
 .btn.danger { background: var(--danger); border: 0; color: #fff; }
 .btn.ghost { background: transparent; }
-.icon { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 14px; padding: 4px 8px; border-radius: 6px; }
+.icon { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 14px; padding: 4px; border-radius: 6px; justify-content: center; }
 .icon:hover { background: var(--panel-2); color: var(--text); }
 
 /* ── tabs ─────────────────────────────── */
@@ -105,7 +119,7 @@ button, input, select { font: inherit; color: inherit; }
   border-bottom: 2px solid transparent; margin-bottom: -1px;
 }
 .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
-.tabs small { margin-left: 4px; padding: 1px 7px; border-radius: 999px; background: var(--panel-2); color: var(--dim); }
+.tabs small { padding: 1px 7px; border-radius: 999px; background: var(--panel-2); color: var(--dim); }
 .tabs .del-pill {
   margin: 0 0 0 auto; position: relative; overflow: hidden; padding: 4px 14px; border-radius: 999px;
   border: 1px solid var(--line); background: var(--panel); color: var(--text); font-variant-numeric: tabular-nums;
@@ -124,22 +138,25 @@ button, input, select { font: inherit; color: inherit; }
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); user-select: none;
 }
 .tier-toggle input { display: none; }
-.tier-toggle::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
-.tier-toggle.on.safe::before { background: var(--safe); }
-.tier-toggle.on.rebuild::before { background: var(--rebuild); }
-.tier-toggle.on.heavy::before { background: var(--heavy); }
+.tier-toggle.on.safe .ui-icon { color: var(--safe); }
+.tier-toggle.on.rebuild .ui-icon { color: var(--rebuild); }
+.tier-toggle.on.heavy .ui-icon { color: var(--heavy); }
 .tier-toggle:not(.on) { color: var(--dim); }
 .tier-toggle small { color: var(--dim); font-variant-numeric: tabular-nums; }
 select, .search {
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 10px; outline: none;
 }
 select:focus, .search:focus { border-color: var(--accent); }
-.search { flex: 1; min-width: 160px; }
+.filter-field { position: relative; }
+.filter-field .ui-icon { position: absolute; top: 50%; left: 9px; transform: translateY(-50%); color: var(--dim); }
+.filter-field select, .filter-field .search { padding-left: 30px; }
+.path-filter { flex: 1; min-width: 150px; }
+.path-filter .search { width: 100%; }
 
 .list-head, .row {
-  display: grid; grid-template-columns: 28px 1fr 90px 90px 34px; align-items: center; gap: 8px; padding: 0 20px;
+  display: grid; grid-template-columns: 28px 1fr 108px 90px 34px; align-items: center; gap: 8px; padding: 0 20px;
 }
-.list-head { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.list-head { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .list-head .r:last-child { grid-column: 4; }
 
 .vlist { flex: 1; min-height: 0; overflow-y: auto; position: relative; }
@@ -154,7 +171,7 @@ select:focus, .search:focus { border-color: var(--accent); }
 .size { font-variant-numeric: tabular-nums; font-weight: 600; }
 .badge {
   font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em;
-  padding: 1px 6px; border-radius: 4px;
+  padding: 1px 6px; border-radius: 4px; gap: 4px;
 }
 .badge.safe { color: var(--safe); background: color-mix(in srgb, var(--safe) 15%, transparent); }
 .badge.rebuild { color: var(--rebuild); background: color-mix(in srgb, var(--rebuild) 15%, transparent); }
@@ -169,6 +186,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px;
 /* ── caches ───────────────────────────── */
 .caches-intro { margin: auto; max-width: 460px; text-align: center; color: var(--dim); }
 .caches-intro p { margin-bottom: 18px; }
+.view-icon { width: 36px; height: 36px; color: var(--accent); }
 .cache-list { flex: 1; overflow-y: auto; padding: 8px 0; }
 .cache { display: grid; grid-template-columns: 28px 1fr 100px; gap: 8px; align-items: center; padding: 8px 20px; cursor: pointer; }
 .cache:hover { background: var(--panel); }
@@ -227,7 +245,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px;
 .row.group .main, .row.group .size { opacity: 1; }
 .row.group:not(.sel) .name b { color: var(--dim); }
 .chev { width: 12px; color: var(--dim); }
-.ecos { display: flex; gap: 10px; font-size: 11px; color: var(--dim); overflow: hidden; white-space: nowrap; padding-left: 20px; }
+.ecos { display: flex; gap: 10px; font-size: 11px; color: var(--dim); overflow: hidden; white-space: nowrap; padding-left: 43px; }
 .ecos small { opacity: .7; }
 .share { height: 5px; background: var(--line); border-radius: 3px; overflow: hidden; }
 .share i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }

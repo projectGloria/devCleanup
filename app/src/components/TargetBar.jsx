@@ -1,3 +1,4 @@
+import { Icon } from './Icon.jsx';
 import { open } from '@tauri-apps/plugin-dialog';
 import { bytes } from '../lib/format.js';
 
@@ -36,7 +37,7 @@ export function TargetBar({ roots, setRoots, drives, baseline, scanning, onScan,
               disabled={scanning}
               title={`${bytes(d.free)} free of ${bytes(d.total)}`}
             >
-              <span className="letter">{d.path.slice(0, 2)}</span>
+              <span className="letter icon-label"><Icon name="drive" />{d.path.slice(0, 2)}</span>
               <span className="usage"><i style={{ width: `${used * 100}%` }} /></span>
               <span className="free">
                 {bytes(d.free)} free
@@ -45,15 +46,15 @@ export function TargetBar({ roots, setRoots, drives, baseline, scanning, onScan,
             </button>
           );
         })}
-        <button className="drive add" onClick={addFolders} disabled={scanning}>+ Folder…</button>
+        <button className="drive add" onClick={addFolders} disabled={scanning}><Icon name="folderAdd" /> Add folder…</button>
       </div>
 
       {folders.length > 0 && (
         <div className="chips">
           {folders.map((f) => (
             <span key={f} className="chip">
-              {f}
-              {!scanning && <button onClick={() => toggle(f)} aria-label={`remove ${f}`}>×</button>}
+              <Icon name="folder" /> <span className="chip-path">{f}</span>
+              {!scanning && <button onClick={() => toggle(f)} aria-label={`remove ${f}`}><Icon name="close" /></button>}
             </span>
           ))}
         </div>
@@ -61,10 +62,10 @@ export function TargetBar({ roots, setRoots, drives, baseline, scanning, onScan,
 
       <div className="scan-actions">
         {scanning ? (
-          <button className="btn ghost" onClick={onCancel}>Cancel</button>
+          <button className="btn ghost" onClick={onCancel}><Icon name="stop" /> Cancel</button>
         ) : (
           <button className="btn primary" onClick={onScan} disabled={roots.length === 0}>
-            Scan {roots.length > 0 ? `${roots.length} target${roots.length > 1 ? 's' : ''}` : ''}
+            <Icon name="scan" /> Scan {roots.length > 0 ? `${roots.length} target${roots.length > 1 ? 's' : ''}` : ''}
           </button>
         )}
       </div>

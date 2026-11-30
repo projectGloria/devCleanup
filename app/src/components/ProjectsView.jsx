@@ -1,8 +1,11 @@
+import { Icon, TIER_ICONS } from './Icon.jsx';
 import { useDeferredValue, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { VirtualList } from './VirtualList.jsx';
 import { age, bytes, nowSecs, DAY_SECS } from '../lib/format.js';
 import { categorize, GROUP_MODES } from '../lib/categorize.js';
+
+const GROUP_ICONS = { folder: 'folder', ecosystem: 'layers', kind: 'box' };
 
 const TIERS = [
   { id: 'safe', label: 'Safe', hint: 'lockfile / pure cache — exact reinstall' },
@@ -153,7 +156,7 @@ export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
       <input type="checkbox" checked={isSelected(it)} onChange={(e) => setMany([it], e.target.checked)} />
       <div className="main" title={`${it.path}\nRestore: ${it.restore}`}>
         <div className="name">
-          <span className={`badge ${it.tier}`}>{it.tier}</span>
+          <span className={`badge ${it.tier}`}><Icon name={TIER_ICONS[it.tier]} />{it.tier}</span>
           <b>{it.name}</b>
           <span className="eco">{it.ecosystem}</span>
         </div>
@@ -161,8 +164,8 @@ export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
       </div>
       <span className="r dim">{age(it.modified, now)}</span>
       <span className="r size">{bytes(it.bytes)}</span>
-      <button className="icon" title="Show in Explorer" onClick={() => invoke('reveal', { path: it.path })}>
-        ↗
+      <button className="icon" title="Show in Explorer" aria-label={`Show ${it.name} in Explorer`} onClick={() => invoke('reveal', { path: it.path })}>
+        <Icon name="external" />
       </button>
     </div>
   );
@@ -190,7 +193,8 @@ export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
         />
         <div className="main" title={g.hint || g.label}>
           <div className="name">
-            <span className="chev">{isOpen ? '▾' : '▸'}</span>
+            <Icon name={isOpen ? 'chevronDown' : 'chevronRight'} className="chev" />
+            <Icon name="folder" />
             <b>{g.label}</b>
             <span className="eco">
               {g.items.length} item{g.items.length === 1 ? '' : 's'}
@@ -227,32 +231,42 @@ export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
                 checked={tiers[t.id]}
                 onChange={(e) => setTiers((p) => ({ ...p, [t.id]: e.target.checked }))}
               />
-              {t.label}
+              <Icon name={TIER_ICONS[t.id]} /> {t.label}
               <small>
                 {tierStats[t.id][0]} · {bytes(tierStats[t.id][1])}
               </small>
             </label>
           ))}
         </div>
-        <select value={eco} onChange={(e) => setEco(e.target.value)} aria-label="Ecosystem">
-          <option value="all">All ecosystems</option>
-          {ecosystems.map((e) => (
-            <option key={e}>{e}</option>
-          ))}
-        </select>
-        <select value={minAge} onChange={(e) => setMinAge(Number(e.target.value))} aria-label="Untouched for">
-          {AGES.map((d) => (
-            <option key={d} value={d}>
-              {d === 0 ? 'Any age' : `Untouched ≥ ${d} days`}
-            </option>
-          ))}
-        </select>
-        <input
-          className="search"
-          placeholder="Filter by path…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <div className="filter-field">
+          <Icon name="layers" />
+          <select value={eco} onChange={(e) => setEco(e.target.value)} aria-label="Ecosystem">
+            <option value="all">All ecosystems</option>
+            {ecosystems.map((e) => (
+              <option key={e}>{e}</option>
+            ))}
+          </select>
+        </div>
+        <div className="filter-field">
+          <Icon name="clock" />
+          <select value={minAge} onChange={(e) => setMinAge(Number(e.target.value))} aria-label="Untouched for">
+            {AGES.map((d) => (
+              <option key={d} value={d}>
+                {d === 0 ? 'Any age' : `Untouched ≥ ${d} days`}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="filter-field path-filter">
+          <Icon name="search" />
+          <input
+            className="search"
+            aria-label="Filter by path"
+            placeholder="Filter by path…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
         <button
           className={`cat-toggle ${grouped ? 'on' : ''}`}
           disabled={scanning || items.length === 0}
@@ -260,7 +274,7 @@ export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
           title={scanning ? 'Available when the scan finishes' : 'Group results into categories'}
           aria-pressed={grouped}
         >
-          ▦ Categorize
+          <Icon name="grid" /> Categorize
         </button>
       </div>
 
@@ -269,7 +283,7 @@ export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
           <div className="modes" role="group" aria-label="Group by">
             {GROUP_MODES.map((m) => (
               <button key={m.id} className={groupBy === m.id ? 'on' : ''} onClick={() => setGroupBy(m.id)}>
-                {m.label}
+                <Icon name={GROUP_ICONS[m.id]} /> {m.label}
               </button>
             ))}
           </div>
@@ -285,6 +299,7 @@ export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
             className="link"
             onClick={() => setOpenKeys(() => (allOpen ? NO_OPEN : new Set(allKeys)))}
           >
+            <Icon name={allOpen ? 'collapse' : 'expand'} />
             {allOpen ? 'Collapse all' : 'Expand all'}
           </button>
         </div>
@@ -297,16 +312,19 @@ export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
           onChange={(e) => setMany(visible, e.target.checked)}
           aria-label="Select all visible"
         />
-        <span>{groups ? 'Category' : 'Folder'}</span>
-        <span className="r">{groups ? '' : 'Last touched'}</span>
-        <span className="r">Size</span>
+        <span><Icon name={groups ? 'grid' : 'folder'} /> {groups ? 'Category' : 'Folder'}</span>
+        <span className="r">{!groups && <><Icon name="clock" /> Last touched</>}</span>
+        <span className="r"><Icon name="drive" /> Size</span>
       </div>
 
       <VirtualList
         items={rows}
         rowHeight={ROW_H}
         empty={
-          scanning ? 'Looking…' : progress.status === 'idle' ? 'Pick drives or folders above, then Scan.' : 'Nothing matches.'
+          <span className="icon-label">
+            <Icon name={scanning ? 'activity' : progress.status === 'idle' ? 'folder' : 'search'} />
+            {scanning ? 'Looking…' : progress.status === 'idle' ? 'Pick drives or folders above, then Scan.' : 'Nothing matches.'}
+          </span>
         }
         renderRow={(row, top) =>
           row.group
@@ -318,7 +336,8 @@ export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
       />
 
       <footer className="bar">
-        <span className="dim">
+        <span className="dim icon-label">
+          <Icon name="checkSquare" />
           {visible.length} shown · {toDelete.length} selected
         </span>
         <button
@@ -326,6 +345,7 @@ export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
           disabled={toDelete.length === 0 || scanning || busy}
           onClick={() => onDelete(toDelete)}
         >
+          <Icon name={busy ? 'activity' : 'trash'} />
           {busy ? 'Deleting…' : `Delete ${bytes(toDeleteBytes)}`}
         </button>
       </footer>

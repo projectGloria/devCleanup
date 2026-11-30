@@ -1,9 +1,6 @@
+import { Icon } from './Icon.jsx';
 import { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-
-// Segoe Fluent Icons (Win11) / MDL2 Assets (Win10) codepoints: the same glyphs the
-// native caption buttons use, so no icon assets ship with the app.
-const GLYPH = { min: '\u{E921}', max: '\u{E922}', restore: '\u{E923}', close: '\u{E8BB}' };
 
 /**
  * Replaces the native caption (window has `decorations: false`).
@@ -35,11 +32,11 @@ export function TitleBar({ children, onClose }) {
     <header className="titlebar" data-tauri-drag-region>
       {children}
       <div className="caption">
-        <button onClick={() => win().minimize()} aria-label="Minimize">{GLYPH.min}</button>
+        <button onClick={() => win().minimize()} aria-label="Minimize"><Icon name="minimize" /></button>
         <button onClick={() => win().toggleMaximize()} aria-label={maximized ? 'Restore' : 'Maximize'}>
-          {maximized ? GLYPH.restore : GLYPH.max}
+          <Icon name={maximized ? 'restore' : 'maximize'} />
         </button>
-        <button className="close" onClick={onClose ?? (() => win().close())} aria-label="Close">{GLYPH.close}</button>
+        <button className="close" onClick={onClose ?? (() => win().close())} aria-label="Close"><Icon name="close" /></button>
       </div>
     </header>
   );

@@ -1,3 +1,4 @@
+import { Icon } from './Icon.jsx';
 import { useEffect, useRef } from 'react';
 import { bytes } from '../lib/format.js';
 
@@ -22,7 +23,7 @@ export function ConfirmDialog({
 
   return (
     <dialog ref={ref} className="confirm" onClose={onClose}>
-      <h2>{title ?? `Delete ${items.length} ${itemLabel}${items.length > 1 ? 's' : ''} · ${bytes(total)}`}</h2>
+      <h2 className="icon-label"><Icon name={danger ? 'warning' : 'archive'} />{title ?? `Delete ${items.length} ${itemLabel}${items.length > 1 ? 's' : ''} · ${bytes(total)}`}</h2>
       <p className="dim">
         {warning ?? (<>{Object.entries(byTier)
           .map(([t, n]) => `${n} ${t}`)
@@ -34,7 +35,7 @@ export function ConfirmDialog({
         {top.map((it) => (
           <li key={it.id}>
             <span className="size">{bytes(it.bytes)}</span>
-            <span className="path" title={it.path}>{it.path}</span>
+            <span className="path" title={it.path}><Icon name={itemLabel === 'folder' ? 'folder' : 'file'} /> {it.path}</span>
             <code>{it.restore}</code>
           </li>
         ))}
@@ -42,10 +43,10 @@ export function ConfirmDialog({
       </ul>
       <div className="actions">
         <button className="btn ghost" onClick={() => ref.current.close()} autoFocus>
-          Cancel
+          <Icon name="close" /> Cancel
         </button>
         <button className={`btn ${danger ? 'danger' : 'primary'}`} onClick={onConfirm}>
-          {actionLabel}
+          <Icon name={danger ? 'trash' : 'archive'} /> {actionLabel}
         </button>
       </div>
     </dialog>

@@ -1,13 +1,13 @@
 {
   "name": "devclean-app",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "tauri": "tauri",
-    "icon": "node scripts/make-icon.mjs && tauri icon app-icon.png"
+    "icon": "tauri icon ../devCleanup.png && node -e \"require('node:fs').copyFileSync('../devCleanup.ico', 'src-tauri/icons/icon.ico')\""
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",

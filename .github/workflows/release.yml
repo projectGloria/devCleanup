@@ -49,6 +49,17 @@ jobs:
       # ---- App-specific: build, test, and copy the files to install into stage/ ----
       # Installer apps: stage/ is the app folder (it must contain gloria.toml's main_exe).
       # Extensions / Android: stage/ holds the files to publish (e.g. MyExt-<version>.zip, MyApp-<version>.apk).
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: app
+        shell: pwsh
+        run: npm ci
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
@@ -57,13 +68,18 @@ jobs:
         with:
           cache-on-failure: true
 
+      - name: Build desktop release binary
+        working-directory: app
+        shell: pwsh
+        run: npm run tauri -- build --no-bundle -- --locked
+
       - name: Run Rust tests
         shell: pwsh
-        run: cargo test --locked
+        run: cargo test --workspace --locked
 
-      - name: Build release binary
+      - name: Build CLI release binary
         shell: pwsh
-        run: cargo build --release --locked
+        run: cargo build --release --locked -p devclean
 
       - name: Stage application payload
         shell: pwsh

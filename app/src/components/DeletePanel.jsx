@@ -1,3 +1,4 @@
+import { Icon } from './Icon.jsx';
 import { bytes } from '../lib/format.js';
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x || 0));
@@ -26,7 +27,8 @@ export function DeletePanel({ job, onHide, onClose }) {
       <section className={`del-panel ${done ? 'done' : ''}`} role="status" aria-live="polite">
         <header>
           <div>
-            <h2>
+            <h2 className="icon-label">
+              <Icon name={done ? 'check' : 'trash'} />
               {done
                 ? `Freed ${bytes(job.freed)}`
                 : job.phase === 'staging'
@@ -40,9 +42,9 @@ export function DeletePanel({ job, onHide, onClose }) {
             </span>
           </div>
           {done ? (
-            <button className="btn primary" onClick={onClose}>Done</button>
+            <button className="btn primary" onClick={onClose}><Icon name="check" /> Done</button>
           ) : (
-            <button className="btn ghost" onClick={onHide} title="Keep deleting in the background">Hide</button>
+            <button className="btn ghost" onClick={onHide} title="Keep deleting in the background"><Icon name="minimize" /> Hide</button>
           )}
         </header>
 
@@ -53,22 +55,22 @@ export function DeletePanel({ job, onHide, onClose }) {
 
         <dl className="del-stats">
           <div>
-            <dt>Freed</dt>
+            <dt><Icon name="drive" /> Freed</dt>
             <dd>{bytes(job.freed)} <small>/ {bytes(job.totalBytes)}</small></dd>
           </div>
           <div>
-            <dt>Files</dt>
+            <dt><Icon name="file" /> Files</dt>
             <dd>{job.files.toLocaleString()} <small>/ {job.totalFiles.toLocaleString()}</small></dd>
           </div>
           <div>
-            <dt>Speed</dt>
+            <dt><Icon name="activity" /> Speed</dt>
             <dd>
               {secs > 0.3 ? `${bytes(Math.round(job.freed / secs))}/s` : '—'}{' '}
               <small>{filesPerSec ? `${Math.round(filesPerSec).toLocaleString()} files/s` : ''}</small>
             </dd>
           </div>
           <div>
-            <dt>{done ? 'Took' : 'Left'}</dt>
+            <dt><Icon name="clock" /> {done ? 'Took' : 'Left'}</dt>
             <dd>
               {done ? duration(job.ms) : eta != null ? `~${duration(eta * 1000)}` : '—'}{' '}
               <small>{done ? '' : `${duration(job.ms)} elapsed`}</small>
@@ -78,7 +80,7 @@ export function DeletePanel({ job, onHide, onClose }) {
 
         {job.active.length > 0 && (
           <>
-            <h3>Now deleting <small>{job.active.length}</small></h3>
+            <h3><Icon name="activity" /> Now deleting <small>{job.active.length}</small></h3>
             <ul className="del-active">
               {job.active.map((a) => {
                 const it = job.byId.get(a.id);
@@ -86,7 +88,7 @@ export function DeletePanel({ job, onHide, onClose }) {
                 return (
                   <li key={a.id}>
                     <div className="line">
-                      <b>{it.name}</b>
+                      <b><Icon name="folder" /> {it.name}</b>
                       <span className="path">{it.project}</span>
                       <span className="size">{bytes(a.freed)} <small>/ {bytes(it.bytes)}</small></span>
                     </div>
@@ -107,7 +109,7 @@ export function DeletePanel({ job, onHide, onClose }) {
         )}
 
         <h3>
-          Completed <small>{job.finished.length}/{job.total}</small>
+          <Icon name="checkSquare" /> Completed <small>{job.finished.length}/{job.total}</small>
           {queued > 0 && !done && <span className="dim"> · {queued} queued</span>}
           {job.failed.length > 0 && <span className="err"> · {job.failed.length} refused</span>}
         </h3>
@@ -117,7 +119,7 @@ export function DeletePanel({ job, onHide, onClose }) {
             if (!it) return null;
             return (
               <li key={f.id} className={f.errors ? 'warn' : ''}>
-                <span className="tick">{f.errors ? '!' : '✓'}</span>
+                <span className="tick"><Icon name={f.errors ? 'warning' : 'check'} /></span>
                 <b>{it.name}</b>
                 <span className="path">{it.project}</span>
                 <span className="size">{bytes(f.freed)}</span>
@@ -130,7 +132,7 @@ export function DeletePanel({ job, onHide, onClose }) {
         {done && job.errors.length > 0 && (
           <details className="del-errors">
             <summary>
-              {job.errors.length} item(s) could not be removed — locked or in use. Close the program using them and rescan.
+              <Icon name="warning" /> {job.errors.length} item(s) could not be removed — locked or in use. Close the program using them and rescan.
             </summary>
             <pre>{job.errors.slice(0, 50).join('\n')}</pre>
           </details>

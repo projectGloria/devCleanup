@@ -1,13 +1,14 @@
+import { Icon } from './Icon.jsx';
 import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { bytes } from '../lib/format.js';
 import { ConfirmDialog } from './ConfirmDialog.jsx';
 
 const groups = [
-  { kind: 'temp', label: 'Temporary files', detail: 'User Temp older than 24 hours and Windows Temp older than seven days.' },
-  { kind: 'installer', label: 'Downloaded installers', detail: 'Review possible installers at least seven days old. Selected files move to the Recycle Bin.' },
-  { kind: 'shaderCache', label: 'Graphics cache', detail: 'DirectX cache files older than 24 hours. Games may take longer to load while shaders rebuild.' },
-  { kind: 'recycleBin', label: 'Recycle Bin', detail: 'Empty all drives for the current user.' },
+  { kind: 'temp', icon: 'file', label: 'Temporary files', detail: 'User Temp older than 24 hours and Windows Temp older than seven days.' },
+  { kind: 'installer', icon: 'download', label: 'Downloaded installers', detail: 'Review possible installers at least seven days old. Selected files move to the Recycle Bin.' },
+  { kind: 'shaderCache', icon: 'cpu', label: 'Graphics cache', detail: 'DirectX cache files older than 24 hours. Games may take longer to load while shaders rebuild.' },
+  { kind: 'recycleBin', icon: 'trash', label: 'Recycle Bin', detail: 'Empty all drives for the current user.' },
 ];
 
 export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }) {
@@ -80,21 +81,21 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
 
   const summary = (
     <>
-      {error && <p className="err" role="alert">{error}</p>}
+      {error && <p className="err" role="alert"><Icon name="warning" /> {error}</p>}
       {result && (
         <div className="cleanup-result" role="status">
           {(result.files > 0 || !result.recycled) && (
-            <p><strong>Deleted {result.files.toLocaleString()} items · {bytes(result.freed)} freed</strong></p>
+            <p><Icon name="check" /> <strong>Deleted {result.files.toLocaleString()} items · {bytes(result.freed)} freed</strong></p>
           )}
           {result.recycled > 0 && (
             <p>
-              <strong>Moved {result.recycled.toLocaleString()} to the Recycle Bin</strong>{' '}
-              <button className="btn ghost" onClick={openRecycleBin}>Open Recycle Bin</button>
+              <Icon name="archive" /> <strong>Moved {result.recycled.toLocaleString()} to the Recycle Bin</strong>{' '}
+              <button className="btn ghost" onClick={openRecycleBin}><Icon name="external" /> Open Recycle Bin</button>
             </p>
           )}
           {result.errors.length > 0 && (
             <details>
-              <summary>{result.errors.length} cleanup {result.errors.length === 1 ? 'issue' : 'issues'}</summary>
+              <summary><Icon name="warning" /> {result.errors.length} cleanup {result.errors.length === 1 ? 'issue' : 'issues'}</summary>
               <ul>{result.errors.slice(0, 10).map((message, i) => <li key={i}>{message}</li>)}</ul>
               {result.errors.length > 10 && <p>Showing the first 10 issues.</p>}
             </details>
@@ -107,9 +108,11 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
   if (!scan) {
     return (
       <div className="caches-intro">
+        <Icon name="broom" className="view-icon" />
         <p>Preview old temporary files, downloaded installers, the DirectX shader cache, and the Recycle Bin.</p>
         {summary}
         <button className="btn primary" disabled={busy} onClick={scanCleanup}>
+          <Icon name={scanning ? 'activity' : 'scan'} />
           {scanning ? 'Scanning…' : 'Scan for cleanup'}
         </button>
       </div>
@@ -121,10 +124,10 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
       <div className="cache-list">
         {summary}
         {scan.notices.length > 0 && (
-          <div className="cleanup-result dim">{scan.notices.map((notice) => <p key={notice}>{notice}</p>)}</div>
+          <div className="cleanup-result dim">{scan.notices.map((notice) => <p key={notice}><Icon name="info" /> {notice}</p>)}</div>
         )}
-        {scan.items.length === 0 && <div className="empty">No eligible cleanup items found.</div>}
-        {groups.map(({ kind, label, detail }) => {
+        {scan.items.length === 0 && <div className="empty"><span className="icon-label"><Icon name="broom" /> No eligible cleanup items found.</span></div>}
+        {groups.map(({ kind, icon, label, detail }) => {
           const items = scan.items.filter((item) => item.kind === kind).sort((a, b) => b.size.bytes - a.size.bytes);
           if (!items.length) return null;
           const conflict = (kind === 'installer' && includesBin) || (kind === 'recycleBin' && includesInstallers);
@@ -132,10 +135,10 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
             <section key={kind} className="cleanup-section" aria-label={label}>
               <div className="cleanup-group">
                 <div>
-                  <h2>{label}</h2>
+                  <h2 className="icon-label"><Icon name={icon} /> {label}</h2>
                   <p className="dim">{conflict ? 'Move installers and empty the Recycle Bin in separate runs.' : detail}</p>
                 </div>
-                {kind === 'recycleBin' && <button className="btn ghost" onClick={openRecycleBin}>Open Recycle Bin</button>}
+                {kind === 'recycleBin' && <button className="btn ghost" onClick={openRecycleBin}><Icon name="external" /> Open Recycle Bin</button>}
               </div>
               {items.map((item) => (
                 <div key={item.id} className={`cache cleanup-item ${selected.has(item.id) ? 'sel' : ''}`}>
@@ -147,7 +150,7 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
                     onChange={(event) => toggle(item.id, event.target.checked)}
                   />
                   <label className="main" htmlFor={`cleanup-item-${item.id}`}>
-                    <div className="name"><b>{item.name}</b></div>
+                    <div className="name"><Icon name={icon} /> <b>{item.name}</b></div>
                     <div className="path" title={item.path}>
                       {item.path}
                       {kind !== 'installer' && ` · ${item.size.files.toLocaleString()} ${kind === 'recycleBin' ? 'items' : 'files'}`}
@@ -160,7 +163,7 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
                         aria-label={`Show ${item.name} in Explorer`}
                         onClick={() => invoke('reveal', { path: item.path }).catch((err) => setError(String(err)))}
                       >
-                        Show in Explorer
+                        <Icon name="external" /> Show in Explorer
                       </button>
                     )}
                     <span className="r size">{bytes(item.size.bytes)}</span>
@@ -173,17 +176,18 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
       </div>
       <footer className="bar">
         <div className="cleanup-bar-actions">
-          <button className="btn ghost" disabled={busy} onClick={scanCleanup}>Scan again</button>
+          <button className="btn ghost" disabled={busy} onClick={scanCleanup}><Icon name="refresh" /> Scan again</button>
           <button className="btn ghost" disabled={busy || !canSelectTemp} onClick={() => setSelected((current) =>
             new Set([...current, ...scan.items.filter((item) => item.kind === 'temp').map((item) => item.id)]))}>
-            Select temporary files
+            <Icon name="checkSquare" /> Select temporary files
           </button>
-          {chosen.length > 0 && <button className="btn ghost" disabled={busy} onClick={() => setSelected(new Set())}>Clear selection</button>}
+          {chosen.length > 0 && <button className="btn ghost" disabled={busy} onClick={() => setSelected(new Set())}><Icon name="close" /> Clear selection</button>}
         </div>
         <div className="cleanup-bar-actions">
-          {permanent.length > 0 && <span>{bytes(toFree)} to free</span>}
-          {includesInstallers && <span>{bytes(toRecycle)} to Recycle Bin</span>}
+          {permanent.length > 0 && <span className="icon-label"><Icon name="drive" /> {bytes(toFree)} to free</span>}
+          {includesInstallers && <span className="icon-label"><Icon name="trash" /> {bytes(toRecycle)} to Recycle Bin</span>}
           <button className={`btn ${onlyInstallers ? 'primary' : 'danger'}`} disabled={busy || projectDeleting || !chosen.length} onClick={() => setConfirming(true)}>
+            <Icon name={cleaning ? 'activity' : onlyInstallers ? 'trash' : 'broom'} />
             {cleaning ? 'Cleaning…' : onlyInstallers ? 'Move to Recycle Bin' : 'Review cleanup'}
           </button>
         </div>
