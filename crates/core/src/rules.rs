@@ -86,7 +86,13 @@ impl RuleSet {
         // Pre-lowercase every pattern once so the hot path compares lowercase-to-lowercase
         // (NTFS is case-insensitive; `Library` and `library` are the same folder).
         for r in &mut file.rule {
-            for v in [&mut r.dirs, &mut r.parent_any, &mut r.parent_all, &mut r.lock_any, &mut r.inside_any] {
+            for v in [
+                &mut r.dirs,
+                &mut r.parent_any,
+                &mut r.parent_all,
+                &mut r.lock_any,
+                &mut r.inside_any,
+            ] {
                 for s in v.iter_mut() {
                     *s = s.to_ascii_lowercase();
                 }
@@ -142,7 +148,11 @@ pub fn evaluate<'a>(
             continue;
         }
 
-        let status = if rule.skip_git { GitStatus::NoRepo } else { git_status() };
+        let status = if rule.skip_git {
+            GitStatus::NoRepo
+        } else {
+            git_status()
+        };
         match status {
             // Tracked or merely untracked-but-not-ignored: a human may own it. Protected.
             GitStatus::NotIgnored => continue,
@@ -217,7 +227,10 @@ mod tests {
     fn globbing() {
         assert!(glob_match("*.csproj", "app.csproj"));
         assert!(glob_match("cmake-build-*", "cmake-build-debug"));
-        assert!(glob_match("*.devclean-trash", "node_modules.1.devclean-trash"));
+        assert!(glob_match(
+            "*.devclean-trash",
+            "node_modules.1.devclean-trash"
+        ));
         assert!(!glob_match("*.csproj", "app.csproj.user"));
         assert!(glob_match("a*b*c", "axxbyyc"));
         assert!(!glob_match("a*b*c", "axxbyy"));

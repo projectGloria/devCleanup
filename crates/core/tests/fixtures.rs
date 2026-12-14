@@ -1,6 +1,8 @@
 //! Fixture tests: every ecosystem rule plus the adversarial "must survive" cases.
 
-use devclean_core::{delete_dir, delete_many, scan, Candidate, RuleSet, ScanOptions, ScanStats, Tier};
+use devclean_core::{
+    delete_dir, delete_many, scan, Candidate, RuleSet, ScanOptions, ScanStats, Tier,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -18,7 +20,9 @@ fn run(root: &Path) -> Vec<Candidate> {
     let rules = RuleSet::embedded();
     let opts = ScanOptions::new(vec![root.to_path_buf()]);
     let out = Mutex::new(Vec::new());
-    scan(&rules, &opts, &ScanStats::default(), &|c| out.lock().unwrap().push(c));
+    scan(&rules, &opts, &ScanStats::default(), &|c| {
+        out.lock().unwrap().push(c)
+    });
     let mut v = out.into_inner().unwrap();
     v.sort_by(|a, b| a.path.cmp(&b.path));
     v
@@ -51,7 +55,10 @@ fn node_with_lockfile_is_safe_without_lockfile_is_skipped() {
     touch(r, "unlocked/node_modules/react/index.js");
     let f = found(r);
     assert!(has(&f, "locked/node_modules", Tier::Safe), "{f:?}");
-    assert!(absent(&f, "unlocked/node_modules"), "no lockfile + no git = not reproducible: {f:?}");
+    assert!(
+        absent(&f, "unlocked/node_modules"),
+        "no lockfile + no git = not reproducible: {f:?}"
+    );
 }
 
 #[test]
@@ -91,7 +98,10 @@ fn unignored_dirs_in_repo_are_protected_but_pure_caches_are_not() {
     touch(r, "target/debug/app.exe");
     touch(r, "py/__pycache__/m.cpython-312.pyc");
     let f = found(r);
-    assert!(absent(&f, "target"), "repo without ignore for target: protected: {f:?}");
+    assert!(
+        absent(&f, "target"),
+        "repo without ignore for target: protected: {f:?}"
+    );
     assert!(has(&f, "py/__pycache__", Tier::Safe), "{f:?}");
 }
 
@@ -279,9 +289,16 @@ fn delete_removes_links_not_their_targets_and_handles_readonly() {
     assert!(reports[0].errors.is_empty(), "{:?}", reports[0].errors);
     assert!(!r.join("app/node_modules").exists());
     assert!(r.join("app/package.json").exists());
-    assert!(precious.path().join("keep-me.txt").exists(), "junction target was deleted!");
+    assert!(
+        precious.path().join("keep-me.txt").exists(),
+        "junction target was deleted!"
+    );
     // No staging leftovers.
-    let left: Vec<_> = fs::read_dir(r.join("app")).unwrap().flatten().map(|e| e.file_name()).collect();
+    let left: Vec<_> = fs::read_dir(r.join("app"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
     assert_eq!(left.len(), 2, "{left:?}");
 }
 
@@ -291,7 +308,10 @@ fn leftover_staging_dirs_are_found() {
     let r = t.path();
     touch(r, "p/node_modules.123-456.devclean-trash/x/index.js");
     let f = found(r);
-    assert!(has(&f, "p/node_modules.123-456.devclean-trash", Tier::Safe), "{f:?}");
+    assert!(
+        has(&f, "p/node_modules.123-456.devclean-trash", Tier::Safe),
+        "{f:?}"
+    );
 }
 
 #[test]
@@ -305,6 +325,37 @@ fn sizes_are_counted() {
     let c = run(r);
     assert_eq!(c[0].bytes, 10_500);
     assert_eq!(c[0].files, 2);
+}
+
+#[test]
+fn scan_progress_counters_settle_when_the_walk_ends() {
+    use std::sync::atomic::Ordering;
+    let t = tempfile::tempdir().unwrap();
+    let r = t.path();
+    touch(r, "a/Cargo.toml");
+    touch(r, "a/target/debug/blob");
+    touch(r, "b/src/deep/nested/file.txt");
+    let stats = ScanStats::default();
+    scan(
+        &RuleSet::embedded(),
+        &ScanOptions::new(vec![r.to_path_buf()]),
+        &stats,
+        &|_| {},
+    );
+    assert_eq!(
+        stats.queued.load(Ordering::Relaxed),
+        0,
+        "every discovered dir was listed"
+    );
+    assert_eq!(stats.sizing.load(Ordering::Relaxed), 0);
+    assert_eq!(stats.found.load(Ordering::Relaxed), 1);
+    assert!(stats.dirs.load(Ordering::Relaxed) >= 5);
+    let base = r.to_string_lossy();
+    assert!(
+        stats.current().starts_with(base.as_ref()),
+        "current path is inside the root: {}",
+        stats.current()
+    );
 }
 
 fn write_test_git_index(path: &Path, tracked_paths: &[&str]) {
@@ -340,11 +391,17 @@ fn test_tracked_file_inside_ignored_directory_must_not_be_safe() {
     touch(r, "repo/dist/tracked_manual_asset.dll");
 
     // Write a .git/index marking dist/tracked_manual_asset.dll as tracked
-    write_test_git_index(&r.join("repo/.git/index"), &["dist/tracked_manual_asset.dll"]);
+    write_test_git_index(
+        &r.join("repo/.git/index"),
+        &["dist/tracked_manual_asset.dll"],
+    );
 
     let f = found(r);
     // Tracked assets inside dist mean dist must NOT be classified as a candidate
-    assert!(absent(&f, "repo/dist"), "ignored dir with tracked assets must NOT be classified as candidate: {f:?}");
+    assert!(
+        absent(&f, "repo/dist"),
+        "ignored dir with tracked assets must NOT be classified as candidate: {f:?}"
+    );
 }
 
 #[test]
@@ -367,20 +424,33 @@ fn test_excludes_take_precedence_over_rule_matches() {
     let mut opts = ScanOptions::new(vec![r.to_path_buf()]);
     opts.excludes.add_path(&excluded);
     let out = Mutex::new(Vec::new());
-    scan(&rules, &opts, &ScanStats::default(), &|c| out.lock().unwrap().push(c));
+    scan(&rules, &opts, &ScanStats::default(), &|c| {
+        out.lock().unwrap().push(c)
+    });
     let candidates = out.into_inner().unwrap();
-    assert!(candidates.is_empty(), "candidates inside excluded workspace must be skipped: {candidates:?}");
+    assert!(
+        candidates.is_empty(),
+        "candidates inside excluded workspace must be skipped: {candidates:?}"
+    );
 }
 
 #[test]
 fn test_devclean_trash_rule_does_not_match_arbitrary_user_folder() {
     let rs = RuleSet::embedded();
-    let rule = rs.rules.iter().find(|r| r.id == "devclean-leftover").unwrap();
+    let rule = rs
+        .rules
+        .iter()
+        .find(|r| r.id == "devclean-leftover")
+        .unwrap();
     assert_eq!(rule.id, "devclean-leftover");
 
     // Test the strict naming validator
-    assert!(!devclean_core::fsutil::is_staged_trash_name("important_project.devclean-trash"));
-    assert!(devclean_core::fsutil::is_staged_trash_name("node_modules.1234-56789.devclean-trash"));
+    assert!(!devclean_core::fsutil::is_staged_trash_name(
+        "important_project.devclean-trash"
+    ));
+    assert!(devclean_core::fsutil::is_staged_trash_name(
+        "node_modules.1234-56789.devclean-trash"
+    ));
 
     // End-to-end scan: arbitrary user folder named *.devclean-trash must survive
     let t = tempfile::tempdir().unwrap();
@@ -388,8 +458,14 @@ fn test_devclean_trash_rule_does_not_match_arbitrary_user_folder() {
     touch(r, "proj/backup.devclean-trash/file.txt");
     touch(r, "proj/node_modules.123-456.devclean-trash/x.js");
     let f = found(r);
-    assert!(absent(&f, "proj/backup.devclean-trash"), "arbitrary *.devclean-trash must not be matched: {f:?}");
-    assert!(has(&f, "proj/node_modules.123-456.devclean-trash", Tier::Safe), "valid staged trash must be matched: {f:?}");
+    assert!(
+        absent(&f, "proj/backup.devclean-trash"),
+        "arbitrary *.devclean-trash must not be matched: {f:?}"
+    );
+    assert!(
+        has(&f, "proj/node_modules.123-456.devclean-trash", Tier::Safe),
+        "valid staged trash must be matched: {f:?}"
+    );
 }
 
 #[test]
@@ -402,13 +478,20 @@ fn test_git_worktree_submodule_dot_git_file_handled() {
 
     let worktree = r.join("worktree");
     fs::create_dir_all(&worktree).unwrap();
-    fs::write(worktree.join(".git"), format!("gitdir: {}\n", real_git.display())).unwrap();
+    fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}\n", real_git.display()),
+    )
+    .unwrap();
     touch(&worktree, "Cargo.toml");
     touch(&worktree, "target/debug/app.exe");
 
     let f = found(&worktree);
     // Verify target is recognized as ignored via worktree gitdir
-    assert!(has(&f, "target", Tier::Rebuild), "worktree target should be rebuild candidate: {f:?}");
+    assert!(
+        has(&f, "target", Tier::Rebuild),
+        "worktree target should be rebuild candidate: {f:?}"
+    );
 }
 
 #[test]
@@ -420,6 +503,9 @@ fn test_no_in_place_delete_on_stage_failure() {
 
     // Passing a file to delete_dir fails staging because it's not a real directory
     let report = delete_dir(&target);
-    assert!(!report.errors.is_empty(), "should report error on stage failure");
+    assert!(
+        !report.errors.is_empty(),
+        "should report error on stage failure"
+    );
     assert!(target.exists(), "source file must not be deleted in-place");
 }

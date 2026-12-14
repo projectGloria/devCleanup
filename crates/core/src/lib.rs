@@ -3,13 +3,18 @@
 pub mod caches;
 #[cfg(windows)]
 pub mod cleanup;
+#[cfg(windows)]
+pub mod dupes;
 pub mod excludes;
 pub mod fsutil;
 pub mod git;
+pub mod progress;
 pub mod rules;
 pub mod scan;
+pub mod usage;
 
 pub use fsutil::{delete_dir, delete_many, is_staged_trash_name, purge, stage, DeleteReport, Size};
+pub use progress::{Progress, Snapshot};
 pub use rules::{Kind, RuleSet, Tier};
 pub use scan::{scan, Candidate, ScanOptions, ScanStats};
 
@@ -22,5 +27,9 @@ pub fn human_bytes(b: u64) -> String {
         v /= 1024.0;
         u += 1;
     }
-    if u == 0 { format!("{b} B") } else { format!("{v:.2} {}", UNITS[u]) }
+    if u == 0 {
+        format!("{b} B")
+    } else {
+        format!("{v:.2} {}", UNITS[u])
+    }
 }

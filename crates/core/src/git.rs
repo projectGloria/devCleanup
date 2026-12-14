@@ -25,7 +25,12 @@ impl GitState {
     }
 
     /// Derive the state for `dir` given which marker files its listing contains.
-    pub fn enter(self: &Arc<Self>, dir: &Path, has_dot_git: bool, has_gitignore: bool) -> Arc<GitState> {
+    pub fn enter(
+        self: &Arc<Self>,
+        dir: &Path,
+        has_dot_git: bool,
+        has_gitignore: bool,
+    ) -> Arc<GitState> {
         if !has_dot_git && !has_gitignore {
             return Arc::clone(self);
         }
@@ -84,15 +89,24 @@ impl GitState {
         if self.tracked_files.is_empty() {
             return false;
         }
-        let Some(ref root) = self.repo_root else { return false };
-        let Ok(rel) = dir_path.strip_prefix(root) else { return false };
-        let rel_str = rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        let Some(ref root) = self.repo_root else {
+            return false;
+        };
+        let Ok(rel) = dir_path.strip_prefix(root) else {
+            return false;
+        };
+        let rel_str = rel
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase();
         let rel_str = rel_str.trim_matches('/');
         if rel_str.is_empty() {
             return !self.tracked_files.is_empty();
         }
         let prefix = format!("{rel_str}/");
-        let idx = self.tracked_files.partition_point(|p| p.as_str() < prefix.as_str());
+        let idx = self
+            .tracked_files
+            .partition_point(|p| p.as_str() < prefix.as_str());
         if idx < self.tracked_files.len() {
             let item = &self.tracked_files[idx];
             if item == rel_str || item.starts_with(&prefix) {

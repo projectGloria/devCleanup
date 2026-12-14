@@ -23,7 +23,10 @@ pub struct Size {
 impl std::ops::Add for Size {
     type Output = Size;
     fn add(self, o: Size) -> Size {
-        Size { bytes: self.bytes + o.bytes, files: self.files + o.files }
+        Size {
+            bytes: self.bytes + o.bytes,
+            files: self.files + o.files,
+        }
     }
 }
 
@@ -32,7 +35,9 @@ impl std::ops::Add for Size {
 /// Note: hardlinked files (pnpm store) are counted at full size here; actual freed
 /// space can be lower until the last link dies.
 pub fn dir_size(path: &Path) -> Size {
-    let Ok(rd) = fs::read_dir(path) else { return Size::default() };
+    let Ok(rd) = fs::read_dir(path) else {
+        return Size::default();
+    };
     let mut own = Size::default();
     let mut subdirs = Vec::new();
     for e in rd.flatten() {
@@ -49,7 +54,10 @@ pub fn dir_size(path: &Path) -> Size {
     }
     // Fan out only when there is something to fan out; rayon's work-stealing keeps
     // a deep-but-narrow tree from serializing on one core.
-    own + subdirs.par_iter().map(|d| dir_size(d)).reduce(Size::default, |a, b| a + b)
+    own + subdirs
+        .par_iter()
+        .map(|d| dir_size(d))
+        .reduce(Size::default, |a, b| a + b)
 }
 
 #[derive(Debug, Default, Clone, Serialize)]
@@ -73,10 +81,18 @@ impl DeleteReport {
 pub fn stage(path: &Path) -> io::Result<PathBuf> {
     let meta = fs::symlink_metadata(path)?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "refusing: not a real directory"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "refusing: not a real directory",
+        ));
     }
-    let name = path.file_name().ok_or_else(|| io::Error::other("no file name"))?;
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("no file name"))?;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     let staged = path.with_file_name(format!(
         "{}.{}-{}.devclean-trash",
         name.to_string_lossy(),
@@ -132,7 +148,11 @@ pub fn set_background_priority() {}
 pub fn purge(path: &Path) -> DeleteReport {
     let live = Live::default();
     let errors = purge_live(path, &live);
-    DeleteReport { freed: live.freed.into_inner(), files: live.files.into_inner(), errors }
+    DeleteReport {
+        freed: live.freed.into_inner(),
+        files: live.files.into_inner(),
+        errors,
+    }
 }
 
 /// `purge`, but counting into caller-owned `Live` counters so progress is observable
@@ -149,7 +169,10 @@ pub fn delete_dir(path: &Path) -> DeleteReport {
     match stage(path) {
         Ok(staged) => purge(&staged),
         Err(e) => DeleteReport {
-            errors: vec![format!("{}: cannot stage (locked or in-use): {e}", path.display())],
+            errors: vec![format!(
+                "{}: cannot stage (locked or in-use): {e}",
+                path.display()
+            )],
             ..Default::default()
         },
     }
@@ -159,14 +182,19 @@ pub fn delete_dir(path: &Path) -> DeleteReport {
 /// Staging up front means a cancelled/killed run never leaves a half-deleted
 /// project folder in place — only `*.devclean-trash` siblings, which rescans pick up.
 pub fn delete_many(paths: &[PathBuf]) -> Vec<DeleteReport> {
-    let staged: Vec<Result<PathBuf, (PathBuf, io::Error)>> =
-        paths.iter().map(|p| stage(p).map_err(|e| (p.clone(), e))).collect();
+    let staged: Vec<Result<PathBuf, (PathBuf, io::Error)>> = paths
+        .iter()
+        .map(|p| stage(p).map_err(|e| (p.clone(), e)))
+        .collect();
     staged
         .into_par_iter()
         .map(|s| match s {
             Ok(p) => purge(&p),
             Err((p, e)) => DeleteReport {
-                errors: vec![format!("{}: cannot stage (locked or in-use): {e}", p.display())],
+                errors: vec![format!(
+                    "{}: cannot stage (locked or in-use): {e}",
+                    p.display()
+                )],
                 ..Default::default()
             },
         })
@@ -195,7 +223,11 @@ fn remove_tree(dir: &Path, live: &Live, errors: &Mutex<Vec<String>>) {
         if ft.is_symlink() {
             // Remove the link itself, never its target. Directory links (incl. junctions)
             // need RemoveDirectory, file links need DeleteFile.
-            let r = if is_dir_link(&ft) { fs::remove_dir(&p) } else { fs::remove_file(&p) };
+            let r = if is_dir_link(&ft) {
+                fs::remove_dir(&p)
+            } else {
+                fs::remove_file(&p)
+            };
             if let Err(e) = r {
                 push_err(&p, e);
             }
@@ -229,7 +261,7 @@ fn is_dir_link(_: &fs::FileType) -> bool {
 
 /// Windows refuses to delete read-only entries (git pack files, Go module cache).
 /// Clear the attribute and try once more.
-fn retry_readonly(p: &Path, op: impl Fn() -> io::Result<()>) -> io::Result<()> {
+pub(crate) fn retry_readonly(p: &Path, op: impl Fn() -> io::Result<()>) -> io::Result<()> {
     match op() {
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
             if let Ok(m) = fs::symlink_metadata(p) {

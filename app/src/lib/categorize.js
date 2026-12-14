@@ -14,7 +14,7 @@ const node = (label) => ({ label, kids: new Map(), items: [] });
 
 /**
  * The "smart" part: walk down while a folder has nothing of its own and exactly one
- * sub-folder. `C:\ › Users › Nihil › Desktop › Repos` with every result under Repos
+ * sub-folder. `C:\ › Users › you › Desktop › Repos` with every result under Repos
  * collapses to one hop, so groups start where the tree actually branches.
  */
 function squash(n) {

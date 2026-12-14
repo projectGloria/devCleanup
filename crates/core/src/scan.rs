@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, DirEntry};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,7 +43,11 @@ pub struct ScanOptions {
 
 impl ScanOptions {
     pub fn new(roots: Vec<PathBuf>) -> ScanOptions {
-        ScanOptions { roots, excludes: Excludes::defaults(), cancel: Arc::new(AtomicBool::new(false)) }
+        ScanOptions {
+            roots,
+            excludes: Excludes::defaults(),
+            cancel: Arc::new(AtomicBool::new(false)),
+        }
     }
 }
 
@@ -54,6 +58,26 @@ pub struct ScanStats {
     pub errors: AtomicU64,
     pub found: AtomicU64,
     pub bytes: AtomicU64,
+    /// Directories discovered but not listed yet. `dirs / (dirs + queued)` is the
+    /// share of the currently known tree that has been read.
+    pub queued: AtomicU64,
+    /// Candidates whose size is being measured right now.
+    pub sizing: AtomicU64,
+    current: Mutex<String>,
+}
+
+impl ScanStats {
+    /// The folder a worker read (or is sizing) most recently.
+    pub fn current(&self) -> String {
+        self.current.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    /// Best effort: workers never wait for each other just to report a path.
+    fn set_current(&self, p: &Path) {
+        if let Ok(mut slot) = self.current.try_lock() {
+            *slot = display(p);
+        }
+    }
 }
 
 struct Ctx<'a> {
@@ -66,7 +90,12 @@ struct Ctx<'a> {
 
 /// Blocks until the walk completes (or is cancelled). Candidates are pushed to
 /// `on_found` from worker threads as soon as each one is sized.
-pub fn scan(rules: &RuleSet, opts: &ScanOptions, stats: &ScanStats, on_found: &(dyn Fn(Candidate) + Sync)) {
+pub fn scan(
+    rules: &RuleSet,
+    opts: &ScanOptions,
+    stats: &ScanStats,
+    on_found: &(dyn Fn(Candidate) + Sync),
+) {
     let mut effective_excludes = opts.excludes.clone();
     let roots = dedupe_roots(&opts.roots);
     effective_excludes.retain_excludes_for_roots(&roots);
@@ -75,17 +104,25 @@ pub fn scan(rules: &RuleSet, opts: &ScanOptions, stats: &ScanStats, on_found: &(
         excludes: effective_excludes,
         cancel: Arc::clone(&opts.cancel),
     };
-    let ctx = Ctx { rules, opts: &effective_opts, stats, next_id: AtomicU64::new(1), on_found };
+    let ctx = Ctx {
+        rules,
+        opts: &effective_opts,
+        stats,
+        next_id: AtomicU64::new(1),
+        on_found,
+    };
     rayon::scope(|s| {
         for root in roots {
             let git = git_for_ancestors(&root);
             let ctx = &ctx;
+            ctx.stats.queued.fetch_add(1, Ordering::Relaxed);
             s.spawn(move |s| walk(root, git, ctx, s));
         }
     });
 }
 
 fn walk<'s>(dir: PathBuf, parent_git: Arc<GitState>, ctx: &'s Ctx<'s>, s: &rayon::Scope<'s>) {
+    ctx.stats.queued.fetch_sub(1, Ordering::Relaxed);
     if ctx.opts.cancel.load(Ordering::Relaxed) {
         return;
     }
@@ -93,6 +130,7 @@ fn walk<'s>(dir: PathBuf, parent_git: Arc<GitState>, ctx: &'s Ctx<'s>, s: &rayon
         return;
     }
     ctx.stats.dirs.fetch_add(1, Ordering::Relaxed);
+    ctx.stats.set_current(&dir);
     let entries: Vec<DirEntry> = match fs::read_dir(&dir) {
         Ok(rd) => rd.flatten().collect(),
         Err(_) => {
@@ -100,7 +138,10 @@ fn walk<'s>(dir: PathBuf, parent_git: Arc<GitState>, ctx: &'s Ctx<'s>, s: &rayon
             return;
         }
     };
-    let lower: Vec<String> = entries.iter().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect();
+    let lower: Vec<String> = entries
+        .iter()
+        .map(|e| e.file_name().to_string_lossy().to_lowercase())
+        .collect();
     let has = |n: &str| lower.iter().any(|l| l == n);
     let git = parent_git.enter(&dir, has(".git"), has(".gitignore"));
 
@@ -118,7 +159,8 @@ fn walk<'s>(dir: PathBuf, parent_git: Arc<GitState>, ctx: &'s Ctx<'s>, s: &rayon
             continue;
         }
         if ctx.rules.name_is_interesting(name) {
-            if let Some(v) = evaluate(ctx.rules, &dir, &child, name, &lower, || git.status(&child)) {
+            if let Some(v) = evaluate(ctx.rules, &dir, &child, name, &lower, || git.status(&child))
+            {
                 found.push((i, child, v.tier, v.rule));
                 continue;
             }
@@ -127,19 +169,27 @@ fn walk<'s>(dir: PathBuf, parent_git: Arc<GitState>, ctx: &'s Ctx<'s>, s: &rayon
             continue;
         }
         let g = Arc::clone(&git);
+        ctx.stats.queued.fetch_add(1, Ordering::Relaxed);
         s.spawn(move |s| walk(child, g, ctx, s));
     }
 
     if found.is_empty() {
         return;
     }
-    let modified = project_mtime(&dir, &entries, &found.iter().map(|f| f.0).collect::<Vec<_>>());
+    let modified = project_mtime(
+        &dir,
+        &entries,
+        &found.iter().map(|f| f.0).collect::<Vec<_>>(),
+    );
     let project = display(&dir);
     for (i, path, tier, rule) in found {
         if ctx.opts.cancel.load(Ordering::Relaxed) {
             return;
         }
+        ctx.stats.sizing.fetch_add(1, Ordering::Relaxed);
+        ctx.stats.set_current(&path);
         let size = dir_size(&path);
+        ctx.stats.sizing.fetch_sub(1, Ordering::Relaxed);
         ctx.stats.found.fetch_add(1, Ordering::Relaxed);
         ctx.stats.bytes.fetch_add(size.bytes, Ordering::Relaxed);
         (ctx.on_found)(Candidate {
@@ -163,7 +213,11 @@ fn walk<'s>(dir: PathBuf, parent_git: Arc<GitState>, ctx: &'s Ctx<'s>, s: &rayon
 /// Approximation of "when did I last touch this project": newest mtime among the
 /// parent's entries, excluding the disposable dirs themselves (an install bumps those).
 fn project_mtime(dir: &Path, entries: &[DirEntry], skip: &[usize]) -> u64 {
-    let to_secs = |t: std::time::SystemTime| t.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let to_secs = |t: std::time::SystemTime| {
+        t.duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    };
     entries
         .iter()
         .enumerate()
@@ -198,7 +252,9 @@ fn dedupe_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
     abs.sort_by_key(|(n, _)| n.len());
     let mut out: Vec<(String, PathBuf)> = Vec::new();
     for (n, p) in abs {
-        let nested = out.iter().any(|(o, _)| n == *o || n.starts_with(&format!("{o}\\")));
+        let nested = out
+            .iter()
+            .any(|(o, _)| n == *o || n.starts_with(&format!("{o}\\")));
         if !nested {
             out.push((n, p));
         }

@@ -1,15 +1,46 @@
 import { Icon } from './Icon.jsx';
 import { useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { bytes } from '../lib/format.js';
 import { ConfirmDialog } from './ConfirmDialog.jsx';
+import { ScanProgress, duration } from './ScanProgress.jsx';
 
 const groups = [
   { kind: 'temp', icon: 'file', label: 'Temporary files', detail: 'User Temp older than 24 hours and Windows Temp older than seven days.' },
   { kind: 'installer', icon: 'download', label: 'Downloaded installers', detail: 'Review possible installers at least seven days old. Selected files move to the Recycle Bin.' },
   { kind: 'shaderCache', icon: 'cpu', label: 'Graphics cache', detail: 'DirectX cache files older than 24 hours. Games may take longer to load while shaders rebuild.' },
+  { kind: 'crashDump', icon: 'warning', label: 'Crash dumps & error reports', detail: 'Application crash dumps and Windows Error Reporting files older than 24 hours.' },
+  { kind: 'browserCache', icon: 'layers', label: 'Browser caches', detail: 'Edge, Chrome, Brave and Firefox disk caches older than 24 hours. Cookies, history and passwords are never touched. Close the browser first for the best result.' },
   { kind: 'recycleBin', icon: 'trash', label: 'Recycle Bin', detail: 'Empty all drives for the current user.' },
 ];
+
+// Kinds that are always safe to pick in bulk: regenerable files, nothing user-made.
+const SAFE_KINDS = new Set(['temp', 'crashDump', 'browserCache']);
+
+/**
+ * System-wide items (Windows Update leftovers, Delivery Optimization, Windows.old,
+ * thumbnails, the component store) need administrator rights. Windows' own tools
+ * handle them; devCleanup only launches them.
+ */
+function WindowsTools({ onError }) {
+  const run = (cmd) => invoke(cmd).catch((err) => onError(String(err)));
+  return (
+    <section className="cleanup-section win-tools" aria-label="Windows tools">
+      <div className="cleanup-group">
+        <div>
+          <h2 className="icon-label"><Icon name="shield" /> System files (administrator)</h2>
+          <p className="dim">Windows Update cache, Delivery Optimization, previous Windows installations and thumbnails are cleaned by Windows itself.</p>
+        </div>
+        <div className="cleanup-bar-actions">
+          <button className="btn ghost" onClick={() => run('open_disk_cleanup')}><Icon name="external" /> Windows Disk Cleanup</button>
+          <button className="btn ghost" onClick={() => run('run_component_cleanup')} title="Runs DISM /StartComponentCleanup in an elevated window">
+            <Icon name="wrench" /> Component store cleanup
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }) {
   const [scan, setScan] = useState(null);
@@ -18,6 +49,7 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
   const [confirming, setConfirming] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
+  const [live, setLive] = useState(null); // streamed scan snapshot while scanning
   const chosen = scan?.items.filter((item) => selected.has(item.id)) ?? [];
   const installers = chosen.filter((item) => item.kind === 'installer');
   const toRecycle = installers.reduce((sum, item) => sum + item.size.bytes, 0);
@@ -27,10 +59,23 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
   const includesInstallers = installers.length > 0;
   const onlyInstallers = includesInstallers && permanent.length === 0;
   const onlyBin = includesBin && chosen.length === 1;
-  const canSelectTemp = scan?.items.some((item) => item.kind === 'temp' && !selected.has(item.id));
+  const canSelectTemp = scan?.items.some((item) => SAFE_KINDS.has(item.kind) && !selected.has(item.id));
   const busy = scanning || cleaning;
 
   const openRecycleBin = () => invoke('open_recycle_bin').catch((err) => setError(String(err)));
+
+  /** Scan with a live progress bar; always clears the bar afterwards. */
+  const scanWithProgress = async () => {
+    const startedAt = Date.now();
+    setLive({ startedAt, steps: 0, step: 0, dirs: 0, found: 0, bytes: 0, phase: '', current: '' });
+    const ch = new Channel();
+    ch.onmessage = (snap) => setLive({ startedAt, ...snap });
+    try {
+      return await invoke('scan_cleanup', { onProgress: ch });
+    } finally {
+      setLive(null);
+    }
+  };
 
   const scanCleanup = async () => {
     setScanning(true);
@@ -39,7 +84,7 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
     setScan(null);
     setSelected(new Set());
     try {
-      setScan(await invoke('scan_cleanup'));
+      setScan(await scanWithProgress());
     } catch (err) {
       setError(String(err));
     } finally {
@@ -55,9 +100,9 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
     try {
       const report = await invoke('run_cleanup', { scanId: scan.scanId, ids: chosen.map((item) => item.id) });
       setResult(report);
-      onCleaned();
+      onCleaned(report.freed);
       try {
-        setScan(await invoke('scan_cleanup'));
+        setScan(await scanWithProgress());
       } catch (err) {
         setScan(null);
         setError(String(err));
@@ -105,22 +150,43 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
     </>
   );
 
+  const progressCard = live && (
+    <ScanProgress
+      title="Scanning for cleanup"
+      phase={live.phase}
+      pct={live.steps ? live.step / live.steps : null}
+      meterLabel={live.steps ? `${live.step} / ${live.steps} locations` : undefined}
+      current={live.current}
+      stats={[
+        ['folder', 'Folders read', live.dirs.toLocaleString()],
+        ['file', 'Eligible items', live.found.toLocaleString()],
+        ['drive', 'Size', bytes(live.bytes)],
+        ['clock', 'Elapsed', duration(Date.now() - live.startedAt)],
+      ]}
+    />
+  );
+
   if (!scan) {
     return (
       <div className="caches-intro">
         <Icon name="broom" className="view-icon" />
-        <p>Preview old temporary files, downloaded installers, the DirectX shader cache, and the Recycle Bin.</p>
+        <p>Preview old temporary files, crash dumps, browser caches, downloaded installers, the DirectX shader cache, and the Recycle Bin.</p>
         {summary}
-        <button className="btn primary" disabled={busy} onClick={scanCleanup}>
-          <Icon name={scanning ? 'activity' : 'scan'} />
-          {scanning ? 'Scanning…' : 'Scan for cleanup'}
-        </button>
+        {progressCard || (
+          <button className="btn primary" disabled={busy} onClick={scanCleanup}>
+            <Icon name="scan" /> Scan for cleanup
+          </button>
+        )}
+        {!progressCard && (
+          <div className="win-tools-intro"><WindowsTools onError={setError} /></div>
+        )}
       </div>
     );
   }
 
   return (
     <>
+      {progressCard}
       <div className="cache-list">
         {summary}
         {scan.notices.length > 0 && (
@@ -173,13 +239,14 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
             </section>
           );
         })}
+        <WindowsTools onError={setError} />
       </div>
       <footer className="bar">
         <div className="cleanup-bar-actions">
           <button className="btn ghost" disabled={busy} onClick={scanCleanup}><Icon name="refresh" /> Scan again</button>
           <button className="btn ghost" disabled={busy || !canSelectTemp} onClick={() => setSelected((current) =>
-            new Set([...current, ...scan.items.filter((item) => item.kind === 'temp').map((item) => item.id)]))}>
-            <Icon name="checkSquare" /> Select temporary files
+            new Set([...current, ...scan.items.filter((item) => SAFE_KINDS.has(item.kind)).map((item) => item.id)]))}>
+            <Icon name="checkSquare" /> Select safe items
           </button>
           {chosen.length > 0 && <button className="btn ghost" disabled={busy} onClick={() => setSelected(new Set())}><Icon name="close" /> Clear selection</button>}
         </div>
@@ -206,8 +273,8 @@ export function CleanupView({ cleaning, projectDeleting, onCleaning, onCleaned }
             : includesBin
               ? 'The Recycle Bin on all drives and any other selected files will be permanently deleted.'
               : includesInstallers
-                ? 'Installers will move to the Recycle Bin. Temporary files and shader caches in this selection will be permanently deleted.'
-                : 'Selected temporary files and shader caches will be permanently deleted.'}
+                ? 'Installers will move to the Recycle Bin. The other selected files will be permanently deleted.'
+                : 'Selected temporary, cache and crash report files will be permanently deleted.'}
           actionLabel={onlyInstallers ? 'Move to Recycle Bin' : onlyBin ? 'Empty Recycle Bin' : 'Confirm cleanup'}
           danger={!onlyInstallers}
           onConfirm={clean}

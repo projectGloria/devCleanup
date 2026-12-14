@@ -1,5 +1,6 @@
 //! Windows cleanup with file snapshots and explicit Recycle Bin approval.
 
+use crate::progress::Progress;
 use crate::{DeleteReport, Size};
 use serde::Serialize;
 use std::ffi::OsString;
@@ -11,6 +12,7 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf, Prefix};
 use std::ptr::null_mut;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 use windows::core::PCWSTR;
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
@@ -28,9 +30,9 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_Downloads, FOLDERID_LocalAppData, FOLDERID_Windows, SHEmptyRecycleBinW,
-    SHGetKnownFolderPath, SHQueryRecycleBinW, KF_FLAG_DEFAULT_PATH, SHERB_NOCONFIRMATION,
-    SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHQUERYRBINFO,
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_LocalAppData,
+    FOLDERID_Windows, SHEmptyRecycleBinW, SHGetKnownFolderPath, SHQueryRecycleBinW,
+    KF_FLAG_DEFAULT_PATH, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHQUERYRBINFO,
 };
 
 const DAY: Duration = Duration::from_secs(86_400);
@@ -53,6 +55,8 @@ pub enum Kind {
     Installer,
     ShaderCache,
     RecycleBin,
+    CrashDump,
+    BrowserCache,
 }
 
 #[derive(Default, Serialize)]
@@ -142,7 +146,18 @@ impl Scan {
     }
 }
 
+/// Locations checked by [`scan_with`]: user temp, Windows temp, shader cache,
+/// crash dumps, error reports, browser caches, Downloads, Recycle Bin.
+const SCAN_STEPS: u64 = 8;
+
 pub fn scan() -> Scan {
+    scan_with(&Progress::default())
+}
+
+/// [`scan`] that reports which location is being read, the folder it is in, and the
+/// eligible files found so far.
+pub fn scan_with(progress: &Progress) -> Scan {
+    progress.steps.store(SCAN_STEPS, Ordering::Relaxed);
     let now = SystemTime::now();
     let mut scan = Scan::default();
     let local = known_folder(&FOLDERID_LocalAppData);
@@ -162,7 +177,8 @@ pub fn scan() -> Scan {
             Kind::Temp,
         ),
     ] {
-        add_folder(&mut scan, name, root, now - age, kind);
+        add_folder(&mut scan, name, root, now - age, kind, progress);
+        progress.finish_step();
     }
     if let Some(root) = shader_cache {
         add_folder(
@@ -171,8 +187,45 @@ pub fn scan() -> Scan {
             Ok(root),
             now - DAY,
             Kind::ShaderCache,
+            progress,
         );
     }
+    progress.finish_step();
+    if let Ok(local) = known_folder(&FOLDERID_LocalAppData) {
+        add_folder(
+            &mut scan,
+            "Crash dumps",
+            Ok(local.join("CrashDumps")),
+            now - DAY,
+            Kind::CrashDump,
+            progress,
+        );
+        progress.finish_step();
+        add_folder(
+            &mut scan,
+            "Windows error reports",
+            Ok(local.join("Microsoft").join("Windows").join("WER")),
+            now - DAY,
+            Kind::CrashDump,
+            progress,
+        );
+        progress.finish_step();
+        progress.set_phase("Browser caches");
+        for (name, roots) in browser_caches(&local) {
+            add_folders(
+                &mut scan,
+                name,
+                roots,
+                now - DAY,
+                Kind::BrowserCache,
+                progress,
+            );
+        }
+    } else {
+        progress.finish_step();
+        progress.finish_step();
+    }
+    progress.finish_step();
     if let Some(configured) = std::env::var_os("TEMP").map(PathBuf::from) {
         if user_temp.is_some_and(|path| {
             !path
@@ -184,10 +237,17 @@ pub fn scan() -> Scan {
         }
     }
 
+    progress.set_phase("Downloaded installers");
     match known_folder(&FOLDERID_Downloads).and_then(|root| checked_root(&root)) {
         Ok(root) => {
             let mut skipped = 0;
-            let mut files = find_files(&root, now - 7 * DAY, Kind::Installer, &mut skipped);
+            let mut files = find_files(
+                &root,
+                now - 7 * DAY,
+                Kind::Installer,
+                &mut skipped,
+                progress,
+            );
             files.sort_by(|a, b| a.path.cmp(&b.path));
             for file in files {
                 let name = file
@@ -207,9 +267,15 @@ pub fn scan() -> Scan {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => scan.notices.push(format!("Downloads: {error}")),
     }
+    progress.finish_step();
 
-    match recycle_bin_size() {
+    progress.set_phase("Recycle Bin");
+    let bin = recycle_bin_size();
+    progress.finish_step();
+    match bin {
         Ok(size) if size.files > 0 => {
+            progress.found.fetch_add(size.files, Ordering::Relaxed);
+            progress.bytes.fetch_add(size.bytes, Ordering::Relaxed);
             scan.add(
                 "Recycle Bin".into(),
                 "All drives".into(),
@@ -230,11 +296,13 @@ fn add_folder(
     root: io::Result<PathBuf>,
     cutoff: SystemTime,
     kind: Kind,
+    progress: &Progress,
 ) {
+    progress.set_phase(name);
     match root.and_then(|root| checked_root(&root)) {
         Ok(root) => {
             let mut skipped = 0;
-            let files = find_files(&root, cutoff, kind, &mut skipped);
+            let files = find_files(&root, cutoff, kind, &mut skipped, progress);
             if !files.is_empty() {
                 let size = Size {
                     bytes: files.iter().map(|file| file.stamp.bytes).sum(),
@@ -247,6 +315,86 @@ fn add_folder(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => scan.notices.push(format!("{name}: {error}")),
     }
+}
+
+/// Several roots reported as one item (one browser's caches across all profiles).
+fn add_folders(
+    scan: &mut Scan,
+    name: &str,
+    roots: Vec<PathBuf>,
+    cutoff: SystemTime,
+    kind: Kind,
+    progress: &Progress,
+) {
+    let mut files = Vec::new();
+    let mut skipped = 0;
+    let mut shown = None;
+    for root in roots {
+        match checked_root(&root) {
+            Ok(root) => {
+                shown.get_or_insert_with(|| display(&root));
+                files.extend(find_files(&root, cutoff, kind, &mut skipped, progress));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => skipped += 1,
+        }
+    }
+    if !files.is_empty() {
+        let size = Size {
+            bytes: files.iter().map(|file| file.stamp.bytes).sum(),
+            files: files.len() as u64,
+        };
+        scan.add(name.into(), shown.unwrap_or_default(), size, kind, files);
+    }
+    report_skipped(scan, name, skipped);
+}
+
+/// Disk caches of Chromium browsers (every profile) and Firefox. Only cache folders:
+/// cookies, history, passwords, sessions and settings live elsewhere and are never read.
+fn browser_caches(local: &Path) -> Vec<(&'static str, Vec<PathBuf>)> {
+    let chromium = |user_data: PathBuf| -> Vec<PathBuf> {
+        let Ok(rd) = fs::read_dir(&user_data) else {
+            return Vec::new();
+        };
+        rd.flatten()
+            .map(|e| e.path())
+            .filter(|profile| profile.join("Preferences").is_file())
+            .flat_map(|profile| {
+                [
+                    "Cache",
+                    "Code Cache",
+                    "GPUCache",
+                    "DawnGraphiteCache",
+                    "DawnWebGPUCache",
+                ]
+                .map(|c| profile.join(c))
+            })
+            .chain(["ShaderCache", "GrShaderCache", "GraphiteDawnCache"].map(|c| user_data.join(c)))
+            .collect()
+    };
+    let firefox = fs::read_dir(local.join("Mozilla").join("Firefox").join("Profiles"))
+        .map(|rd| rd.flatten().map(|e| e.path().join("cache2")).collect())
+        .unwrap_or_default();
+    vec![
+        (
+            "Microsoft Edge cache",
+            chromium(local.join("Microsoft").join("Edge").join("User Data")),
+        ),
+        (
+            "Google Chrome cache",
+            chromium(local.join("Google").join("Chrome").join("User Data")),
+        ),
+        (
+            "Brave cache",
+            chromium(
+                local
+                    .join("BraveSoftware")
+                    .join("Brave-Browser")
+                    .join("User Data"),
+            ),
+        ),
+        ("Firefox cache", firefox),
+    ]
 }
 
 fn report_skipped(scan: &mut Scan, name: &str, skipped: usize) {
@@ -320,10 +468,13 @@ fn find_files(
     cutoff: SystemTime,
     kind: Kind,
     skipped: &mut usize,
+    progress: &Progress,
 ) -> Vec<PreviewFile> {
     let mut files = Vec::new();
     let mut dirs = vec![root.to_owned()];
     while let Some(dir) = dirs.pop() {
+        progress.dirs.fetch_add(1, Ordering::Relaxed);
+        progress.set_current(&dir);
         if !dir.canonicalize().is_ok_and(|resolved| resolved == dir) {
             *skipped += 1;
             continue;
@@ -345,7 +496,12 @@ fn find_files(
                 continue;
             }
             let path = entry.path();
-            if metadata.is_dir() && matches!(kind, Kind::Temp | Kind::ShaderCache) {
+            if metadata.is_dir()
+                && matches!(
+                    kind,
+                    Kind::Temp | Kind::ShaderCache | Kind::CrashDump | Kind::BrowserCache
+                )
+            {
                 dirs.push(path);
             } else if eligible(&metadata, cutoff)
                 && match kind {
@@ -355,7 +511,13 @@ fn find_files(
                 }
             {
                 match PreviewFile::read(path, cutoff) {
-                    Ok(file) => files.push(file),
+                    Ok(file) => {
+                        progress.found.fetch_add(1, Ordering::Relaxed);
+                        progress
+                            .bytes
+                            .fetch_add(file.stamp.bytes, Ordering::Relaxed);
+                        files.push(file);
+                    }
                     Err(_) => *skipped += 1,
                 }
             }
@@ -381,14 +543,18 @@ struct Stamp {
     bytes: u64,
 }
 
-struct PreviewFile {
-    path: PathBuf,
+pub(crate) struct PreviewFile {
+    pub(crate) path: PathBuf,
     cutoff: SystemTime,
     stamp: Stamp,
 }
 
 impl PreviewFile {
-    fn read(path: PathBuf, cutoff: SystemTime) -> io::Result<Self> {
+    pub(crate) fn bytes(&self) -> u64 {
+        self.stamp.bytes
+    }
+
+    pub(crate) fn read(path: PathBuf, cutoff: SystemTime) -> io::Result<Self> {
         let file = OpenOptions::new()
             .access_mode(FILE_READ_ATTRIBUTES)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
@@ -428,7 +594,7 @@ impl PreviewFile {
         Ok(())
     }
 
-    fn recycle(&self) -> io::Result<()> {
+    pub(crate) fn recycle(&self) -> io::Result<()> {
         let _apartment = ShellApartment::initialize().map_err(io::Error::other)?;
         recycle_shell_item(self).map(|_| ())
     }
@@ -548,10 +714,23 @@ fn stamp(file: &File, expected: &Path, cutoff: SystemTime) -> io::Result<Stamp> 
     })
 }
 
+/// The user's Downloads, Desktop and Documents folders, wherever they are redirected
+/// (for example into OneDrive). Missing folders are left out.
+pub fn user_folders() -> Vec<PathBuf> {
+    [&FOLDERID_Downloads, &FOLDERID_Desktop, &FOLDERID_Documents]
+        .into_iter()
+        .filter_map(|id| known_folder_flags(id, 0).ok())
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
 fn known_folder(id: &GUID) -> io::Result<PathBuf> {
+    known_folder_flags(id, KF_FLAG_DEFAULT_PATH as u32)
+}
+
+fn known_folder_flags(id: &GUID, flags: u32) -> io::Result<PathBuf> {
     let mut raw = null_mut();
-    let result =
-        unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT_PATH as u32, null_mut(), &mut raw) };
+    let result = unsafe { SHGetKnownFolderPath(id, flags, null_mut(), &mut raw) };
     let path = if result >= 0 && !raw.is_null() {
         // The Shell returns a NUL-terminated allocation owned by the caller.
         let length = (0..)
@@ -629,6 +808,43 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn browser_caches_cover_real_profiles_only() {
+        let local = tempdir().unwrap();
+        let edge = local
+            .path()
+            .join("Microsoft")
+            .join("Edge")
+            .join("User Data");
+        for profile in ["Default", "Profile 1", "Crashpad"] {
+            fs::create_dir_all(edge.join(profile)).unwrap();
+        }
+        fs::write(edge.join("Default").join("Preferences"), b"{}").unwrap();
+        fs::write(edge.join("Profile 1").join("Preferences"), b"{}").unwrap();
+        let ff = local
+            .path()
+            .join("Mozilla")
+            .join("Firefox")
+            .join("Profiles")
+            .join("abc.default");
+        fs::create_dir_all(&ff).unwrap();
+
+        let found = browser_caches(local.path());
+        let (_, edge_roots) = found.iter().find(|(n, _)| n.contains("Edge")).unwrap();
+        assert!(edge_roots.contains(&edge.join("Default").join("Cache")));
+        assert!(edge_roots.contains(&edge.join("Profile 1").join("Code Cache")));
+        assert!(!edge_roots
+            .iter()
+            .any(|p| p.starts_with(edge.join("Crashpad"))));
+        // Never anything that holds browsing data.
+        assert!(!edge_roots.iter().any(|p| {
+            let n = p.file_name().unwrap().to_string_lossy().to_lowercase();
+            n.contains("cookie") || n.contains("history") || n.contains("login")
+        }));
+        let (_, ff_roots) = found.iter().find(|(n, _)| n.contains("Firefox")).unwrap();
+        assert_eq!(ff_roots, &vec![ff.join("cache2")]);
+    }
+
+    #[test]
     #[ignore = "Requires an interactive Windows account with a local Recycle Bin"]
     fn native_recycle_moves_a_fixture() {
         let dir = tempdir().unwrap();
@@ -677,7 +893,13 @@ mod tests {
         }
 
         let mut skipped = 0;
-        let files = find_files(&root, SystemTime::now(), Kind::Installer, &mut skipped);
+        let files = find_files(
+            &root,
+            SystemTime::now(),
+            Kind::Installer,
+            &mut skipped,
+            &Progress::default(),
+        );
         let mut names: Vec<_> = files
             .iter()
             .map(|file| file.path.file_name().unwrap())
@@ -692,7 +914,8 @@ mod tests {
             &root,
             SystemTime::now() - DAY,
             Kind::Installer,
-            &mut skipped
+            &mut skipped,
+            &Progress::default()
         )
         .is_empty());
     }
@@ -712,7 +935,13 @@ mod tests {
             fs::write(root.join(name), b"example").unwrap();
         }
         let mut skipped = 0;
-        let items = find_files(&root, SystemTime::now(), Kind::ShaderCache, &mut skipped);
+        let items = find_files(
+            &root,
+            SystemTime::now(),
+            Kind::ShaderCache,
+            &mut skipped,
+            &Progress::default(),
+        );
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].path, root.join("adapter/old.DXCACHE"));
         assert_eq!(skipped, 0);
@@ -753,7 +982,13 @@ mod tests {
         fs::hard_link(&hardlinked, root.join("keep-link.tmp")).unwrap();
         let cutoff = SystemTime::now() + DAY;
         let mut skipped = 0;
-        let files = find_files(&root, cutoff, Kind::Temp, &mut skipped);
+        let files = find_files(
+            &root,
+            cutoff,
+            Kind::Temp,
+            &mut skipped,
+            &Progress::default(),
+        );
         assert_eq!(files.len(), 3);
         assert_eq!(skipped, 2);
 

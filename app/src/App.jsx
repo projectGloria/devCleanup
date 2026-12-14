@@ -1,5 +1,7 @@
 import { Icon } from './components/Icon.jsx';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { confirm } from '@tauri-apps/plugin-dialog';
 import { useScan } from './hooks/useScan.js';
@@ -12,27 +14,94 @@ import { CachesView } from './components/CachesView.jsx';
 import { CleanupView } from './components/CleanupView.jsx';
 import { ConfirmDialog } from './components/ConfirmDialog.jsx';
 import { DeletePanel } from './components/DeletePanel.jsx';
+import { UsageView } from './components/UsageView.jsx';
+import { DupesView } from './components/DupesView.jsx';
+import { SettingsView } from './components/SettingsView.jsx';
+import { useHistory, useSettings, isUnder, normPath } from './lib/settings.js';
 import { bytes } from './lib/format.js';
 import appIcon from '../src-tauri/icons/32x32.png';
 
 // Free-space re-read cadence while files are being removed. GetDiskFreeSpaceExW is a
 // cheap kernel query, so twice a second is nothing — and it makes the drive meters move.
 const DRIVE_POLL_MS = 500;
+const GB = 1024 ** 3;
+const LAST_CHECK_KEY = 'devclean.lastCheck';
+// Scheduled checks compare against the last run time, so a restart does not reset them.
+const CHECK_TICK_MS = 10 * 60 * 1000;
 
 export default function App() {
-  const [roots, setRoots] = useState([]);
+  const [settings, updateSettings] = useSettings();
+  const { history, record, clear: clearHistory } = useHistory();
+  const roots = settings.roots;
+  const setRoots = useCallback(
+    (next) => updateSettings((s) => ({ roots: typeof next === 'function' ? next(s.roots) : next })),
+    [updateSettings],
+  );
   const [tab, setTab] = useState('projects');
   const [pending, setPending] = useState(null); // items awaiting confirmation
   const [panelHidden, setPanelHidden] = useState(false);
   const [toast, setToast] = useState(null);
   const [pcCleaning, setPcCleaning] = useState(false);
+  const [cacheCleaning, setCacheCleaning] = useState(false);
   const { items, scanId, progress, start, cancel, removeIds } = useScan();
   const { drives, baseline, refresh: refreshDrives } = useDrives();
   const { job, start: startDelete, clear: clearDelete } = useDelete();
 
   const deleting = job !== null && job.phase !== 'done';
   const deletingRef = useRef(false);
-  deletingRef.current = deleting || pcCleaning;
+  deletingRef.current = deleting || pcCleaning || cacheCleaning;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const freedTotal = history.reduce((n, h) => n + h.bytes, 0);
+
+  // Ask before quitting while something is being deleted. Shared by every exit path.
+  const confirmExit = useCallback(
+    () =>
+      confirm('A cleanup is still running.\nClosing now stops it partway. Are you sure you want to exit?', {
+        title: 'Exit devCleanup?',
+        kind: 'warning',
+      }),
+    [],
+  );
+
+  // Measure-only check; it never deletes. `always` notifies even below the threshold.
+  const runCheck = useCallback(async (always) => {
+    try {
+      const r = await invoke('quick_check');
+      localStorage.setItem(LAST_CHECK_KEY, String(Date.now()));
+      const total = r.caches + r.cleanup;
+      if (always || total >= settingsRef.current.notifyGb * GB) {
+        await invoke('notify', {
+          title: total > 0 ? `${bytes(total)} can be cleaned` : 'Nothing to clean',
+          body: `Global caches ${bytes(r.caches)} · PC Cleanup ${bytes(r.cleanup)}. Open devCleanup to review.`,
+        });
+      }
+    } catch (e) {
+      if (always) setToast(`Check failed: ${e}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!settings.checkHours) return;
+    const due = () => {
+      const last = Number(localStorage.getItem(LAST_CHECK_KEY)) || 0;
+      if (Date.now() - last >= settings.checkHours * 3600 * 1000 && !deletingRef.current) runCheck(false);
+    };
+    due();
+    const t = setInterval(due, CHECK_TICK_MS);
+    return () => clearInterval(t);
+  }, [settings.checkHours, runCheck]);
+
+  // Tray menu: "Check" and "Quit" are decided here so Quit passes the same prompt.
+  useEffect(() => {
+    const subs = [
+      listen('tray-check', () => runCheck(true)),
+      listen('tray-quit', async () => {
+        if (!deletingRef.current || (await confirmExit())) invoke('quit_app');
+      }),
+    ];
+    return () => subs.forEach((p) => p.then((off) => off()));
+  }, [runCheck, confirmExit]);
 
   // Auto-dismiss: a timer is an external side effect bound to the toast's lifetime.
   useEffect(() => {
@@ -59,6 +128,12 @@ export default function App() {
     let unlisten;
     win
       .onCloseRequested(async (event) => {
+        // Close-to-tray: hiding keeps running deletions alive, so no prompt is needed.
+        if (settingsRef.current.closeToTray) {
+          event.preventDefault();
+          win.hide();
+          return;
+        }
         if (!deletingRef.current) return;
         if (prompting) {
           event.preventDefault();
@@ -66,10 +141,7 @@ export default function App() {
         }
         prompting = true;
         try {
-          const ok = await confirm(
-            'A deletion is currently running in the background.\nClosing now will abort the cleanup. Are you sure you want to exit?',
-            { title: 'Exit devClean?', kind: 'warning' },
-          );
+          const ok = await confirmExit();
           if (!ok) {
             event.preventDefault();
           }
@@ -82,7 +154,28 @@ export default function App() {
       alive = false;
       unlisten?.();
     };
-  }, []);
+  }, [confirmExit]);
+
+  // Scan the saved targets once at startup when the user asked for it.
+  const launched = useRef(false);
+  useEffect(() => {
+    if (launched.current) return;
+    launched.current = true;
+    if (settings.scanOnLaunch && settings.roots.length > 0) start(settings.roots, settings.excludes);
+  }, [settings, start]);
+
+  const addExclude = (path) => {
+    updateSettings((s) => ({
+      excludes: s.excludes.some((e) => normPath(e) === normPath(path)) ? s.excludes : [...s.excludes, path],
+    }));
+    removeIds(items.filter((it) => isUnder(it.path, path)).map((it) => it.id));
+    setToast(`Never touching ${path}. Manage the list in Settings.`);
+  };
+
+  const addTarget = (path) => {
+    setRoots((rs) => (rs.some((r) => normPath(r) === normPath(path)) ? rs : [...rs, path]));
+    setToast(`Added ${path} to scan targets`);
+  };
 
   const runDelete = (list) => {
     setPending(null);
@@ -91,6 +184,7 @@ export default function App() {
       onStaged: removeIds,
       onDone: (ev) => {
         refreshDrives();
+        record('projects', ev.freed, list.length);
         setToast(
           `Freed ${bytes(ev.freed)}` +
             (ev.errors.length ? ` · ${ev.errors.length} item(s) locked or in use — close the app using them and rescan` : ''),
@@ -125,6 +219,11 @@ export default function App() {
             </>
           )}
           {progress.status === 'error' && <span className="err icon-label"><Icon name="warning" />{progress.error}</span>}
+          {progress.status === 'idle' && freedTotal > 0 && (
+            <span className="icon-label" title="Total space freed with devCleanup">
+              <Icon name="broom" /> <b>{bytes(freedTotal)}</b> freed so far
+            </span>
+          )}
         </div>
       </TitleBar>
 
@@ -136,7 +235,7 @@ export default function App() {
         scanning={scanning}
         onScan={() => {
           setTab('projects');
-          start(roots);
+          start(roots, settings.excludes);
         }}
         onCancel={cancel}
       />
@@ -150,6 +249,15 @@ export default function App() {
         </button>
         <button className={tab === 'cleanup' ? 'on' : ''} onClick={() => setTab('cleanup')}>
           <Icon name="broom" /> PC Cleanup
+        </button>
+        <button className={tab === 'usage' ? 'on' : ''} onClick={() => setTab('usage')}>
+          <Icon name="grid" /> Space usage
+        </button>
+        <button className={tab === 'dupes' ? 'on' : ''} onClick={() => setTab('dupes')}>
+          <Icon name="layers" /> Duplicates
+        </button>
+        <button className={tab === 'settings' ? 'on' : ''} onClick={() => setTab('settings')}>
+          <Icon name="wrench" /> Settings
         </button>
         {/* Minimized delete panel: a live pill that reopens it. */}
         {job && panelHidden && (
@@ -170,15 +278,52 @@ export default function App() {
             items={items}
             scanId={scanId}
             progress={progress}
-            busy={deleting || pcCleaning}
+            busy={deleting || pcCleaning || cacheCleaning}
             onDelete={setPending}
+            onCancel={cancel}
+            onExclude={addExclude}
+            onToast={setToast}
           />
         </div>
         <div className="view" hidden={tab !== 'caches'}>
-          <CachesView onToast={setToast} onCleaned={refreshDrives} />
+          <CachesView
+            onToast={setToast}
+            onCleaned={(freed, n) => {
+              refreshDrives();
+              record('caches', freed, n);
+            }}
+            onCleaningChange={setCacheCleaning}
+          />
         </div>
         <div className="view" hidden={tab !== 'cleanup'}>
-          <CleanupView cleaning={pcCleaning} projectDeleting={deleting} onCleaning={setPcCleaning} onCleaned={refreshDrives} />
+          <CleanupView cleaning={pcCleaning} projectDeleting={deleting} onCleaning={setPcCleaning}
+            onCleaned={(freed) => {
+              refreshDrives();
+              record('cleanup', freed);
+            }}
+          />
+        </div>
+        <div className="view" hidden={tab !== 'usage'}>
+          <UsageView drives={drives} onAddTarget={addTarget} onToast={setToast} />
+        </div>
+        <div className="view" hidden={tab !== 'dupes'}>
+          <DupesView
+            onToast={setToast}
+            onRecycled={(freed, n) => {
+              refreshDrives();
+              record('duplicates', freed, n);
+            }}
+          />
+        </div>
+        <div className="view" hidden={tab !== 'settings'}>
+          <SettingsView
+            settings={settings}
+            update={updateSettings}
+            history={history}
+            clearHistory={clearHistory}
+            onToast={setToast}
+            onCheckNow={() => runCheck(true)}
+          />
         </div>
       </main>
 

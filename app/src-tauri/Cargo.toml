@@ -11,8 +11,9 @@ tauri-build = { version = "2", features = [] }
 devclean-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
 rayon = "1"
 
 [target.'cfg(windows)'.dependencies]

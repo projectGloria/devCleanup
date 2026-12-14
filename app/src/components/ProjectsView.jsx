@@ -2,8 +2,10 @@ import { Icon, TIER_ICONS } from './Icon.jsx';
 import { useDeferredValue, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { VirtualList } from './VirtualList.jsx';
+import { ScanProgress, duration } from './ScanProgress.jsx';
 import { age, bytes, nowSecs, DAY_SECS } from '../lib/format.js';
 import { categorize, GROUP_MODES } from '../lib/categorize.js';
+import { exportReport } from '../lib/report.js';
 
 const GROUP_ICONS = { folder: 'folder', ecosystem: 'layers', kind: 'box' };
 
@@ -24,7 +26,7 @@ const defaultSelected = (it) => it.tier !== 'heavy';
 const NO_OVERRIDES = new Map();
 const NO_OPEN = new Set();
 
-export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
+export function ProjectsView({ items, scanId, progress, busy, onDelete, onCancel, onExclude, onToast }) {
   const [tiers, setTiers] = useState({ safe: true, rebuild: true, heavy: false });
   const [minAge, setMinAge] = useState(0);
   const [query, setQuery] = useState('');
@@ -167,6 +169,9 @@ export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
       <button className="icon" title="Show in Explorer" aria-label={`Show ${it.name} in Explorer`} onClick={() => invoke('reveal', { path: it.path })}>
         <Icon name="external" />
       </button>
+      <button className="icon" title="Never touch this project" aria-label={`Never touch ${it.project}`} onClick={() => onExclude(it.project)}>
+        <Icon name="shield" />
+      </button>
     </div>
   );
 
@@ -305,6 +310,30 @@ export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
         </div>
       )}
 
+      {scanning && (
+        <ScanProgress
+          title="Scanning for project artifacts"
+          phase={
+            progress.queued > 0
+              ? `${progress.queued.toLocaleString()} folders queued`
+              : progress.sizing > 0
+                ? `Measuring ${progress.sizing} found folder${progress.sizing === 1 ? '' : 's'}…`
+                : 'Finishing…'
+          }
+          pct={progress.dirs > 0 ? progress.pct : null}
+          current={progress.current}
+          verb={progress.queued === 0 && progress.sizing > 0 ? 'Measuring' : 'Reading'}
+          onCancel={onCancel}
+          stats={[
+            ['folder', 'Folders read', progress.dirs.toLocaleString()],
+            ['search', 'Found', progress.found.toLocaleString()],
+            ['drive', 'Reclaimable', bytes(progress.bytes)],
+            ['clock', 'Elapsed', duration(Date.now() - progress.startedAt),
+              progress.errors > 0 ? `${progress.errors} unreadable` : ''],
+          ]}
+        />
+      )}
+
       <div className="list-head">
         <input
           type="checkbox"
@@ -340,6 +369,18 @@ export function ProjectsView({ items, scanId, progress, busy, onDelete }) {
           <Icon name="checkSquare" />
           {visible.length} shown · {toDelete.length} selected
         </span>
+        <button
+          className="btn ghost export"
+          title="Save the shown results as CSV or Markdown"
+          disabled={visible.length === 0 || scanning}
+          onClick={() =>
+            exportReport(visible)
+              .then((p) => p && onToast(`Report saved to ${p}`))
+              .catch((e) => onToast(`Export failed: ${e}`))
+          }
+        >
+          <Icon name="download" /> Export
+        </button>
         <button
           className="btn danger"
           disabled={toDelete.length === 0 || scanning || busy}

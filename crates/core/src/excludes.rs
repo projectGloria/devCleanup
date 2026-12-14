@@ -15,32 +15,79 @@ pub struct Excludes {
 
 /// Never descend, anywhere.
 const NAMES: &[&str] = &[
-    ".git", ".hg", ".svn", ".jj",
-    "$recycle.bin", "system volume information", "$winreagent", "$windows.~bt",
-    "$windows.~ws", "config.msi", "windowsapps", "steamapps", "perflogs",
+    ".git",
+    ".hg",
+    ".svn",
+    ".jj",
+    "$recycle.bin",
+    "system volume information",
+    "$winreagent",
+    "$windows.~bt",
+    "$windows.~ws",
+    "config.msi",
+    "windowsapps",
+    "steamapps",
+    "perflogs",
 ];
 
 /// Dependency directories that must never be descended into when not matched as candidates.
 pub const PRUNE_NAMES: &[&str] = &[
-    "node_modules", "site-packages", "dist-packages", "bower_components",
+    "node_modules",
+    "site-packages",
+    "dist-packages",
+    "bower_components",
 ];
 
 /// Relative to %USERPROFILE%. Tool homes are handled (safely) by the caches module.
 const HOME: &[&str] = &[
-    "AppData", ".cargo", ".rustup", ".nuget", ".gradle", ".m2", ".vscode",
-    ".vscode-insiders", ".cursor", ".windsurf", ".local", ".cache", ".bun", ".deno",
-    ".conda", "miniconda3", "anaconda3", "scoop", "go\\pkg", ".android", ".dotnet",
-    ".npm", ".pnpm-store", ".nvm", ".pyenv", ".sdkman", ".vs-kubernetes", ".docker",
+    "AppData",
+    ".cargo",
+    ".rustup",
+    ".nuget",
+    ".gradle",
+    ".m2",
+    ".vscode",
+    ".vscode-insiders",
+    ".cursor",
+    ".windsurf",
+    ".local",
+    ".cache",
+    ".bun",
+    ".deno",
+    ".conda",
+    "miniconda3",
+    "anaconda3",
+    "scoop",
+    "go\\pkg",
+    ".android",
+    ".dotnet",
+    ".npm",
+    ".pnpm-store",
+    ".nvm",
+    ".pyenv",
+    ".sdkman",
+    ".vs-kubernetes",
+    ".docker",
 ];
 
 impl Excludes {
     pub fn none() -> Excludes {
-        Excludes { names: HashSet::new(), paths: Vec::new(), path_leaves: HashSet::new() }
+        Excludes {
+            names: HashSet::new(),
+            paths: Vec::new(),
+            path_leaves: HashSet::new(),
+        }
     }
 
     pub fn defaults() -> Excludes {
         let mut paths: Vec<PathBuf> = Vec::new();
-        for var in ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"] {
+        for var in [
+            "SystemRoot",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramW6432",
+            "ProgramData",
+        ] {
             if let Some(v) = std::env::var_os(var) {
                 paths.push(v.into());
             }
@@ -74,7 +121,9 @@ impl Excludes {
     pub fn retain_excludes_for_roots(&mut self, roots: &[PathBuf]) {
         let norm_roots: Vec<String> = roots.iter().map(|r| norm(r)).collect();
         self.paths.retain(|p| {
-            !norm_roots.iter().any(|r| r == p || r.starts_with(&format!("{p}\\")))
+            !norm_roots
+                .iter()
+                .any(|r| r == p || r.starts_with(&format!("{p}\\")))
         });
     }
 
@@ -91,7 +140,9 @@ impl Excludes {
             return false;
         }
         let f = norm(full);
-        self.paths.iter().any(|p| f == *p || f.starts_with(&format!("{p}\\")))
+        self.paths
+            .iter()
+            .any(|p| f == *p || f.starts_with(&format!("{p}\\")))
     }
 }
 
