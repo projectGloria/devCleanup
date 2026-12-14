@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "devclean"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "devclean-core",
  "serde_json",
@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "devclean-app"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "devclean-core",
  "rayon",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "devclean-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "ignore",
  "rayon",
