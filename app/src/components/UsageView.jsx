@@ -24,7 +24,7 @@ export function UsageView({ drives, onAddTarget, onToast }) {
     ch.onmessage = (snap) => setLive({ startedAt, ...snap });
     try {
       const level = await invoke('measure_usage', { root, onProgress: ch });
-      setView({ root, trail: [], level });
+      setView({ root, trail: [], level, cancelled: !!level.cancelled });
     } catch (e) {
       onToast(`Could not measure ${root}: ${e}`);
     } finally {
@@ -109,6 +109,7 @@ export function UsageView({ drives, onAddTarget, onToast }) {
           </span>
         ))}
         <span className="dim crumb-total">
+          {view.cancelled && <><b>Partial</b> · </>}
           {bytes(level.bytes)} · {level.files.toLocaleString()} files · {level.dirs.toLocaleString()} folders
         </span>
       </nav>

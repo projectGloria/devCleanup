@@ -62,7 +62,9 @@ export function TargetBar({ roots, setRoots, drives, baseline, scanning, onScan,
 
       <div className="scan-actions">
         {scanning ? (
-          <button className="btn ghost" onClick={onCancel}><Icon name="stop" /> Cancel</button>
+          <button className="btn ghost" onClick={onCancel} title="Stop scanning and keep the results found so far">
+            <Icon name="stop" /> Stop here
+          </button>
         ) : (
           <button className="btn primary" onClick={onScan} disabled={roots.length === 0}>
             <Icon name="scan" /> Scan {roots.length > 0 ? `${roots.length} target${roots.length > 1 ? 's' : ''}` : ''}

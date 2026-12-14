@@ -5,6 +5,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { confirm } from '@tauri-apps/plugin-dialog';
 import { useScan } from './hooks/useScan.js';
+import { useDupes } from './hooks/useDupes.js';
 import { useDrives } from './hooks/useDrives.js';
 import { useDelete } from './hooks/useDelete.js';
 import { TitleBar } from './components/TitleBar.jsx';
@@ -43,13 +44,15 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [pcCleaning, setPcCleaning] = useState(false);
   const [cacheCleaning, setCacheCleaning] = useState(false);
+  const [dupesRecycling, setDupesRecycling] = useState(false);
   const { items, scanId, progress, start, cancel, removeIds } = useScan();
+  const dupes = useDupes(setToast);
   const { drives, baseline, refresh: refreshDrives } = useDrives();
   const { job, start: startDelete, clear: clearDelete } = useDelete();
 
   const deleting = job !== null && job.phase !== 'done';
   const deletingRef = useRef(false);
-  deletingRef.current = deleting || pcCleaning || cacheCleaning;
+  deletingRef.current = deleting || pcCleaning || cacheCleaning || dupesRecycling;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const freedTotal = history.reduce((n, h) => n + h.bytes, 0);
@@ -213,7 +216,7 @@ export default function App() {
           {(progress.status === 'done' || progress.status === 'cancelled') && (
             <>
               <Icon name={progress.status === 'cancelled' ? 'stop' : 'check'} />
-              {progress.status === 'cancelled' ? 'Cancelled · ' : ''}
+              {progress.status === 'cancelled' ? 'Stopped early · ' : ''}
               {progress.dirs.toLocaleString()} dirs in {(progress.ms / 1000).toFixed(2)}s ·{' '}
               <b>{bytes(total)}</b> reclaimable
             </>
@@ -232,12 +235,16 @@ export default function App() {
         setRoots={setRoots}
         drives={drives}
         baseline={baseline}
-        scanning={scanning}
+        scanning={tab === 'dupes' ? dupes.scanning : scanning}
         onScan={() => {
-          setTab('projects');
-          start(roots, settings.excludes);
+          if (tab === 'dupes') {
+            dupes.start(roots);
+          } else {
+            setTab('projects');
+            start(roots, settings.excludes);
+          }
         }}
-        onCancel={cancel}
+        onCancel={tab === 'dupes' ? dupes.cancel : cancel}
       />
 
       <nav className="tabs">
@@ -308,7 +315,9 @@ export default function App() {
         </div>
         <div className="view" hidden={tab !== 'dupes'}>
           <DupesView
+            dupes={dupes}
             onToast={setToast}
+            onBusyChange={setDupesRecycling}
             onRecycled={(freed, n) => {
               refreshDrives();
               record('duplicates', freed, n);

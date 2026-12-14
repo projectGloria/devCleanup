@@ -376,15 +376,29 @@ input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px;
 .usage-row .share { display: block; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
 .usage-row .share i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
 .caches-intro.wide { max-width: 640px; }
-.dupe-setup { display: flex; flex-direction: column; gap: 12px; width: 100%; }
-.dupe-setup .chips { justify-content: center; }
-.filters .dupe-setup { flex-direction: row; align-items: center; justify-content: space-between; }
-.filters .dupe-setup .chips { justify-content: flex-start; }
-.dupe-group { padding: 6px 0 10px; border-bottom: 1px solid var(--line); }
-.dupe-group header { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 4px 20px; font-size: 13px; }
-.dupe-group header .err { margin-left: auto; font-size: 12px; }
-.dupe-file { grid-template-columns: 28px minmax(0, 1fr) 100px 30px; padding: 4px 20px; }
-.dupe-file .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dupe-toolbar { padding-top: 8px; padding-bottom: 8px; }
+.dupe-toolbar .search { flex: 1; min-width: 180px; }
+.dupe-vhead, .dupe-vrow {
+  position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 8px;
+  padding: 0 20px; box-sizing: border-box;
+}
+.dupe-vhead {
+  font-size: 13px; background: color-mix(in srgb, var(--panel) 85%, transparent);
+  border-top: 1px solid var(--line);
+}
+.dupe-vhead .err { margin-left: auto; font-size: 12px; }
+.dupe-vrow {
+  display: grid; grid-template-columns: 24px minmax(0, 1fr) 64px 86px 28px; gap: 10px;
+  cursor: pointer; border-bottom: 1px solid color-mix(in srgb, var(--line) 40%, transparent);
+}
+.dupe-vrow:hover { background: var(--panel); }
+.dupe-vrow.sel { background: color-mix(in srgb, var(--danger, #e05252) 7%, transparent); }
+.dupe-vrow .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.dupe-badge {
+  justify-self: end; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+}
+.dupe-badge.keep { color: var(--safe); background: color-mix(in srgb, var(--safe) 14%, transparent); }
+.dupe-badge.rm { color: var(--rebuild); background: color-mix(in srgb, var(--rebuild) 14%, transparent); }
 .settings { flex: 1; overflow-y: auto; padding: 8px 20px 20px; display: flex; flex-direction: column; gap: 22px; }
 .settings h2 { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 8px 0 6px; }
 .settings h2 .total { margin-left: auto; color: var(--safe); }

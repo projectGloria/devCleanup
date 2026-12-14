@@ -503,7 +503,7 @@ fn find_files(
                 )
             {
                 dirs.push(path);
-            } else if eligible(&metadata, cutoff)
+            } else if eligible(&metadata, Some(cutoff), false)
                 && match kind {
                     Kind::Installer => installer_name(&path),
                     Kind::ShaderCache => shader_cache_name(&path),
@@ -526,12 +526,14 @@ fn find_files(
     files
 }
 
-fn eligible(metadata: &Metadata, cutoff: SystemTime) -> bool {
+fn eligible(metadata: &Metadata, cutoff: Option<SystemTime>, allow_readonly: bool) -> bool {
     metadata.is_file()
         && !is_reparse(metadata)
-        && !metadata.permissions().readonly()
-        && metadata.created().is_ok_and(|time| time <= cutoff)
-        && metadata.modified().is_ok_and(|time| time <= cutoff)
+        && (allow_readonly || !metadata.permissions().readonly())
+        && cutoff.is_none_or(|c| {
+            metadata.created().is_ok_and(|time| time <= c)
+                && metadata.modified().is_ok_and(|time| time <= c)
+        })
 }
 
 #[derive(PartialEq, Eq)]
@@ -545,7 +547,8 @@ struct Stamp {
 
 pub(crate) struct PreviewFile {
     pub(crate) path: PathBuf,
-    cutoff: SystemTime,
+    cutoff: Option<SystemTime>,
+    allow_readonly: bool,
     stamp: Stamp,
 }
 
@@ -555,15 +558,31 @@ impl PreviewFile {
     }
 
     pub(crate) fn read(path: PathBuf, cutoff: SystemTime) -> io::Result<Self> {
+        Self::read_with(path, Some(cutoff), false)
+    }
+
+    /// Snapshot any regular non-reparse file (including read-only files and any timestamp),
+    /// canonicalizing the path so it matches `GetFinalPathNameByHandleW`.
+    pub(crate) fn read_any(path: PathBuf) -> io::Result<Self> {
+        let canonical = path.canonicalize()?;
+        Self::read_with(canonical, None, true)
+    }
+
+    fn read_with(
+        path: PathBuf,
+        cutoff: Option<SystemTime>,
+        allow_readonly: bool,
+    ) -> io::Result<Self> {
         let file = OpenOptions::new()
             .access_mode(FILE_READ_ATTRIBUTES)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&path)?;
-        let stamp = stamp(&file, &path, cutoff)?;
+        let stamp = stamp(&file, &path, cutoff, allow_readonly)?;
         Ok(Self {
             path,
             cutoff,
+            allow_readonly,
             stamp,
         })
     }
@@ -576,7 +595,7 @@ impl PreviewFile {
             .share_mode(0)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&self.path)?;
-        if stamp(&file, &self.path, self.cutoff)? != self.stamp {
+        if stamp(&file, &self.path, self.cutoff, self.allow_readonly)? != self.stamp {
             return Err(io::Error::other("File changed since the scan"));
         }
         let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
@@ -626,7 +645,7 @@ fn recycle_shell_item(snapshot: &PreviewFile) -> io::Result<IShellItem> {
         .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
-    if stamp(&guard, path, snapshot.cutoff)? != snapshot.stamp {
+    if stamp(&guard, path, snapshot.cutoff, snapshot.allow_readonly)? != snapshot.stamp {
         return Err(io::Error::other("File changed since the scan"));
     }
     let name: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -636,7 +655,7 @@ fn recycle_shell_item(snapshot: &PreviewFile) -> io::Result<IShellItem> {
         let item: IShellItem =
             SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None).map_err(|error| {
                 io::Error::other(format!(
-                    "Could not open the installer in Windows Shell: {error}"
+                    "Could not open the file in Windows Shell: {error}"
                 ))
             })?;
         let shell_path = item
@@ -646,7 +665,7 @@ fn recycle_shell_item(snapshot: &PreviewFile) -> io::Result<IShellItem> {
         CoTaskMemFree(shell_path.0.cast());
         if !matches_path {
             return Err(io::Error::other(
-                "Windows Shell resolved a different installer path",
+                "Windows Shell resolved a different file path",
             ));
         }
         let parent = item.GetParent().map_err(io::Error::other)?;
@@ -657,22 +676,27 @@ fn recycle_shell_item(snapshot: &PreviewFile) -> io::Result<IShellItem> {
             SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None).map_err(
                 |error| io::Error::other(format!("Could not open the Recycle Bin: {error}")),
             )?;
-        if stamp(&guard, path, snapshot.cutoff)? != snapshot.stamp {
+        if stamp(&guard, path, snapshot.cutoff, snapshot.allow_readonly)? != snapshot.stamp {
             return Err(io::Error::other("File changed since the scan"));
         }
         source
             .RecycleItem(&item, &bin, TSF_NORMAL.0 as u32)
             .map_err(|error| {
                 io::Error::other(format!(
-                    "Windows could not move the installer to the Recycle Bin: {error}"
+                    "Windows could not move the file to the Recycle Bin: {error}"
                 ))
             })
     }
 }
 
-fn stamp(file: &File, expected: &Path, cutoff: SystemTime) -> io::Result<Stamp> {
+fn stamp(
+    file: &File,
+    expected: &Path,
+    cutoff: Option<SystemTime>,
+    allow_readonly: bool,
+) -> io::Result<Stamp> {
     let metadata = file.metadata()?;
-    if !eligible(&metadata, cutoff) {
+    if !eligible(&metadata, cutoff, allow_readonly) {
         return Err(io::Error::other("File is no longer eligible"));
     }
     let mut path = vec![0; 512];

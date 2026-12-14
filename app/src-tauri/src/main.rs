@@ -187,23 +187,24 @@ fn start_scan(
             let cancel = Arc::clone(&cancel);
             std::thread::spawn(move || loop {
                 let done = finished.load(Ordering::Acquire);
-                let is_stale = cancel.load(Ordering::Relaxed)
-                    || state.scan_id.load(Ordering::Relaxed) != current_scan_id;
-                if is_stale {
+                let is_superseded = state.scan_id.load(Ordering::Relaxed) != current_scan_id;
+                if is_superseded {
                     break;
                 }
+                let is_cancelled = cancel.load(Ordering::Relaxed);
                 let items = std::mem::take(&mut *pending.lock().unwrap());
                 if !items.is_empty() {
                     let mut map = state.candidates.lock().unwrap();
-                    if state.scan_id.load(Ordering::Relaxed) == current_scan_id
-                        && !cancel.load(Ordering::Relaxed)
-                    {
+                    if state.scan_id.load(Ordering::Relaxed) == current_scan_id {
                         for c in &items {
                             map.insert(c.id, c.clone());
                         }
                     }
                     drop(map);
                     let _ = ch.send(ScanEvent::Batch { items });
+                }
+                if is_cancelled {
+                    break;
                 }
                 let _ = ch.send(ScanEvent::Progress {
                     dirs: stats.dirs.load(Ordering::Relaxed),
@@ -518,9 +519,10 @@ struct UsageLevel {
     files: u64,
     dirs: u64,
     children: Vec<usage::Node>,
+    cancelled: bool,
 }
 
-fn usage_level(root: &usage::Node, at: &[usize]) -> Result<UsageLevel, String> {
+fn usage_level(root: &usage::Node, at: &[usize], cancelled: bool) -> Result<UsageLevel, String> {
     let node = usage::find(root, at).ok_or("That folder is no longer in the results.")?;
     let path = usage::full_path(root, at).ok_or("That entry cannot be opened.")?;
     Ok(UsageLevel {
@@ -529,6 +531,7 @@ fn usage_level(root: &usage::Node, at: &[usize]) -> Result<UsageLevel, String> {
         files: node.files,
         dirs: node.dirs,
         children: node.children.clone(), // one level: grandchildren are not serialized
+        cancelled,
     })
 }
 
@@ -550,7 +553,7 @@ async fn measure_usage(
         let tree = with_progress(&progress, &on_progress, || {
             usage::measure(&path, &progress, &cancel)
         });
-        let level = usage_level(&tree, &[]);
+        let level = usage_level(&tree, &[], cancel.load(Ordering::Relaxed));
         *state.usage.lock().unwrap() = Some(tree);
         level
     })
@@ -561,7 +564,7 @@ async fn measure_usage(
 #[tauri::command]
 fn usage_children(at: Vec<usize>, state: State<'_, Arc<AppState>>) -> Result<UsageLevel, String> {
     let tree = state.usage.lock().unwrap();
-    usage_level(tree.as_ref().ok_or("Measure a folder first.")?, &at)
+    usage_level(tree.as_ref().ok_or("Measure a folder first.")?, &at, false)
 }
 
 #[tauri::command]

@@ -12,7 +12,17 @@ export const duration = (ms) => {
  * cache cleaning. `pct` null draws an indeterminate striped bar; `current` is the
  * folder being read right now; `stats` are [icon, label, value, small?] tiles.
  */
-export function ScanProgress({ title, phase, pct, meterLabel, current, verb = 'Reading', stats, onCancel }) {
+export function ScanProgress({
+  title,
+  phase,
+  pct,
+  meterLabel,
+  current,
+  verb = 'Reading',
+  stats,
+  onCancel,
+  cancelLabel = 'Stop here',
+}) {
   const known = pct != null;
   const p = clamp01(pct);
   return (
@@ -22,8 +32,12 @@ export function ScanProgress({ title, phase, pct, meterLabel, current, verb = 'R
         <b>{title}</b>
         {phase && <span className="phase">{phase}</span>}
         {onCancel && (
-          <button className="btn ghost sp-cancel" onClick={onCancel}>
-            <Icon name="stop" /> Cancel
+          <button
+            className="btn ghost sp-cancel"
+            onClick={onCancel}
+            title="Stop scanning and show the results found so far"
+          >
+            <Icon name="stop" /> {cancelLabel}
           </button>
         )}
       </header>

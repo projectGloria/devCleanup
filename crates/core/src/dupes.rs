@@ -10,19 +10,26 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Read, Seek, SeekFrom};
+use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
+use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 use rayon::prelude::*;
 
 const EDGE: usize = 64 * 1024;
-/// Folders that hold tool-managed copies on purpose.
+/// Folders that hold tool-managed copies or OS-managed data.
 const SKIP_DIRS: &[&str] = &[
     ".git",
     "node_modules",
     "$recycle.bin",
     "system volume information",
+    "$winreagent",
+    "$windows.~bt",
+    "$windows.~ws",
+    "config.msi",
+    "windowsapps",
 ];
 
 #[derive(Serialize)]
@@ -59,14 +66,22 @@ pub struct RecycleReport {
 pub fn find(roots: &[PathBuf], min_bytes: u64, progress: &Progress, cancel: &AtomicBool) -> Scan {
     progress.steps.store(3, Ordering::Relaxed);
     progress.set_phase("Listing files");
-    let mut files: Vec<(u64, PathBuf)> = Vec::new();
+    let canonical_roots: Vec<PathBuf> = roots
+        .iter()
+        .filter_map(|r| r.canonicalize().ok())
+        .collect();
+    let mut files: Vec<(u64, PathBuf)> = canonical_roots
+        .par_iter()
+        .flat_map(|root| list(root, min_bytes, progress, cancel))
+        .collect();
     let mut seen = std::collections::HashSet::new();
-    for root in roots {
-        // Overlapping roots (Documents inside a chosen folder) must not double-list files.
-        list(root, min_bytes, progress, cancel, &mut files);
-    }
+    // Overlapping roots (Documents inside a chosen folder) must not double-list files.
     files.retain(|(_, p)| seen.insert(crate::excludes::norm(p)));
     progress.finish_step();
+
+    if cancel.load(Ordering::Relaxed) {
+        return Scan::default();
+    }
 
     let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
     for (len, path) in files {
@@ -76,43 +91,77 @@ pub fn find(roots: &[PathBuf], min_bytes: u64, progress: &Progress, cancel: &Ato
         by_size.into_iter().filter(|(_, v)| v.len() > 1).collect();
 
     progress.set_phase("Comparing file beginnings and ends");
+    progress.dirs.store(0, Ordering::Relaxed);
     progress.found.store(0, Ordering::Relaxed);
     progress.bytes.store(0, Ordering::Relaxed);
-    let partial = split(candidates, progress, cancel, edge_hash);
+    let mut partial = split(candidates, progress, cancel, edge_hash);
     progress.finish_step();
 
+    if cancel.load(Ordering::Relaxed) {
+        return Scan::default();
+    }
+
+    // Verify largest potential waste first so stopping early still yields the biggest wins.
+    partial.sort_by_key(|(len, paths)| std::cmp::Reverse(*len * (paths.len() as u64 - 1)));
+
     progress.set_phase("Comparing full contents");
-    let full = split(partial, progress, cancel, |p, _| full_hash(p));
-    let confirmed: Vec<(u64, Vec<PathBuf>)> = full
+    progress.dirs.store(0, Ordering::Relaxed);
+    progress.found.store(0, Ordering::Relaxed);
+    progress.bytes.store(0, Ordering::Relaxed);
+    let mut groups: Vec<(u64, Vec<PreviewFile>)> = partial
         .into_par_iter()
-        .filter_map(|(len, paths)| {
-            let first = paths[0].clone();
-            let same: Vec<PathBuf> = std::iter::once(first.clone())
-                .chain(
-                    paths
+        .flat_map_iter(|(len, paths)| {
+            if cancel.load(Ordering::Relaxed) {
+                return Vec::new();
+            }
+            let mut by_hash: HashMap<u64, Vec<PathBuf>> = HashMap::new();
+            for p in paths {
+                if cancel.load(Ordering::Relaxed) {
+                    return Vec::new();
+                }
+                progress.set_current(&p);
+                progress.dirs.fetch_add(1, Ordering::Relaxed);
+                if let Ok(k) = full_hash(&p, cancel) {
+                    by_hash.entry(k).or_default().push(p);
+                }
+            }
+            let mut bucket_groups = Vec::new();
+            for group_paths in by_hash.into_values().filter(|v| v.len() > 1) {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let first = group_paths[0].clone();
+                progress.set_current(&first);
+                let same: Vec<PathBuf> = std::iter::once(first.clone())
+                    .chain(
+                        group_paths
+                            .into_iter()
+                            .skip(1)
+                            .filter(|p| same_bytes(&first, p, cancel).unwrap_or(false)),
+                    )
+                    .collect();
+                if same.len() > 1 {
+                    let snaps: Vec<PreviewFile> = same
                         .into_iter()
-                        .skip(1)
-                        .filter(|p| same_bytes(&first, p).unwrap_or(false)),
-                )
-                .collect();
-            (same.len() > 1).then_some((len, same))
+                        .filter_map(|p| PreviewFile::read_any(p).ok())
+                        .collect();
+                    if snaps.len() > 1 {
+                        progress
+                            .found
+                            .fetch_add(snaps.len() as u64, Ordering::Relaxed);
+                        progress
+                            .bytes
+                            .fetch_add(len * (snaps.len() as u64 - 1), Ordering::Relaxed);
+                        bucket_groups.push((len, snaps));
+                    }
+                }
+            }
+            bucket_groups
         })
         .collect();
     progress.finish_step();
 
     let mut scan = Scan::default();
-    let future = SystemTime::now() + Duration::from_secs(86_400);
-    let mut groups: Vec<(u64, Vec<PreviewFile>)> = confirmed
-        .into_iter()
-        .map(|(len, paths)| {
-            let snaps: Vec<PreviewFile> = paths
-                .into_iter()
-                .filter_map(|p| PreviewFile::read(p, future).ok())
-                .collect();
-            (len, snaps)
-        })
-        .filter(|(_, snaps)| snaps.len() > 1)
-        .collect();
     // Biggest waste first: (copies - 1) * size.
     groups.sort_by_key(|(len, s)| std::cmp::Reverse(len * (s.len() as u64 - 1)));
     for (len, mut snaps) in groups {
@@ -177,32 +226,50 @@ fn list(
     min: u64,
     progress: &Progress,
     cancel: &AtomicBool,
-    out: &mut Vec<(u64, PathBuf)>,
-) {
+) -> Vec<(u64, PathBuf)> {
     if cancel.load(Ordering::Relaxed) {
-        return;
+        return Vec::new();
     }
     progress.dirs.fetch_add(1, Ordering::Relaxed);
     progress.set_current(dir);
     let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
+        return Vec::new();
     };
+    let mut own = Vec::new();
+    let mut subdirs = Vec::new();
     for e in rd.flatten() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
         let Ok(ft) = e.file_type() else { continue };
+        if ft.is_symlink() {
+            continue;
+        }
+        let Ok(meta) = e.metadata() else { continue };
+        // Never traverse junctions or read cloud-only reparse placeholders.
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            continue;
+        }
         if ft.is_dir() {
             let name = e.file_name().to_string_lossy().to_lowercase();
             if !SKIP_DIRS.contains(&name.as_str()) {
-                list(&e.path(), min, progress, cancel, out);
+                subdirs.push(e.path());
             }
-        } else if ft.is_file() {
-            let Ok(meta) = e.metadata() else { continue };
-            if meta.len() >= min {
-                progress.found.fetch_add(1, Ordering::Relaxed);
-                progress.bytes.fetch_add(meta.len(), Ordering::Relaxed);
-                out.push((meta.len(), e.path()));
-            }
+        } else if ft.is_file() && meta.len() >= min {
+            progress.found.fetch_add(1, Ordering::Relaxed);
+            progress.bytes.fetch_add(meta.len(), Ordering::Relaxed);
+            own.push((meta.len(), e.path()));
         }
     }
+    if subdirs.is_empty() || cancel.load(Ordering::Relaxed) {
+        return own;
+    }
+    let nested: Vec<(u64, PathBuf)> = subdirs
+        .par_iter()
+        .flat_map(|sub| list(sub, min, progress, cancel))
+        .collect();
+    own.extend(nested);
+    own
 }
 
 /// Re-group every bucket by `key`, keeping only sub-groups with 2+ members.
@@ -256,11 +323,14 @@ fn edge_hash(path: &Path, len: u64) -> io::Result<u64> {
     Ok(h.finish())
 }
 
-fn full_hash(path: &Path) -> io::Result<u64> {
+fn full_hash(path: &Path, cancel: &AtomicBool) -> io::Result<u64> {
     let mut f = File::open(path)?;
     let mut h = DefaultHasher::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+        }
         let n = f.read(&mut buf)?;
         if n == 0 {
             return Ok(h.finish());
@@ -269,10 +339,13 @@ fn full_hash(path: &Path) -> io::Result<u64> {
     }
 }
 
-fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
+fn same_bytes(a: &Path, b: &Path, cancel: &AtomicBool) -> io::Result<bool> {
     let (mut fa, mut fb) = (File::open(a)?, File::open(b)?);
     let (mut ba, mut bb) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
         let na = read_full(&mut fa, &mut ba)?;
         let nb = read_full(&mut fb, &mut bb)?;
         if na != nb || ba[..na] != bb[..nb] {
@@ -351,5 +424,97 @@ mod tests {
         assert_eq!(report.recycled, 0);
         assert_eq!(report.errors.len(), 1);
         assert!(root.join("a.bin").exists() && root.join("sub").join("a copy.bin").exists());
+    }
+
+    #[test]
+    fn finds_duplicates_with_non_canonical_roots_and_readonly_files() {
+        let dir = tempfile::tempdir().unwrap();
+        // Deliberately pass a plain DOS path (no `\\?\` prefix), just like the UI does.
+        let raw_root = dir.path().to_path_buf();
+        let raw_str = raw_root.to_string_lossy();
+        assert!(
+            !raw_str.starts_with(r"\\?\"),
+            "tempdir path should be non-canonical for this regression test"
+        );
+
+        let body = vec![42u8; 4096];
+        let a = raw_root.join("orig.dat");
+        let b = raw_root.join("copy.dat");
+        std::fs::write(&a, &body).unwrap();
+        std::fs::write(&b, &body).unwrap();
+
+        // Mark one copy read-only (common in archived backups).
+        let mut perms = std::fs::metadata(&b).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&b, perms).unwrap();
+
+        let scan = find(
+            &[raw_root.clone()],
+            1024,
+            &Progress::default(),
+            &AtomicBool::new(false),
+        );
+
+        // Clear read-only before tempdir cleanup.
+        let mut perms = std::fs::metadata(&b).unwrap().permissions();
+        perms.set_readonly(false);
+        std::fs::set_permissions(&b, perms).unwrap();
+
+        assert_eq!(
+            scan.groups.len(),
+            1,
+            "non-canonical roots and read-only copies must still be found"
+        );
+        assert_eq!(scan.groups[0].files.len(), 2);
+        assert!(scan.groups[0].files.iter().all(|f| !f.path.starts_with(r"\\?\")));
+    }
+
+    #[test]
+    fn cancelled_search_returns_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = vec![7u8; 4096];
+        std::fs::write(dir.path().join("a.bin"), &body).unwrap();
+        std::fs::write(dir.path().join("b.bin"), &body).unwrap();
+
+        let cancel = AtomicBool::new(true);
+        let scan = find(&[dir.path().to_path_buf()], 1024, &Progress::default(), &cancel);
+        assert!(scan.groups.is_empty());
+    }
+
+    #[test]
+    fn stopping_during_full_compare_returns_already_confirmed_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        // Create many distinct duplicate pairs so Step 3 processes multiple buckets.
+        for i in 0..40u32 {
+            let size = 4096 + (i as usize) * 1024;
+            let body: Vec<u8> = (0..size).map(|j| ((j + i as usize) % 251) as u8).collect();
+            std::fs::write(dir.path().join(format!("g{i}_a.bin")), &body).unwrap();
+            std::fs::write(dir.path().join(format!("g{i}_b.bin")), &body).unwrap();
+        }
+
+        let progress = std::sync::Arc::new(Progress::default());
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let p_watch = std::sync::Arc::clone(&progress);
+        let c_watch = std::sync::Arc::clone(&cancel);
+
+        // Trigger stop as soon as Step 3 confirms at least one duplicate group.
+        let watcher = std::thread::spawn(move || {
+            for _ in 0..5000 {
+                if p_watch.step.load(Ordering::Relaxed) >= 2
+                    && p_watch.found.load(Ordering::Relaxed) >= 2
+                {
+                    c_watch.store(true, Ordering::Relaxed);
+                    break;
+                }
+                std::thread::yield_now();
+            }
+        });
+
+        let scan = find(&[dir.path().to_path_buf()], 1024, &progress, &cancel);
+        let _ = watcher.join();
+        assert!(
+            !scan.groups.is_empty(),
+            "stopping during Step 3 must preserve already-confirmed duplicate groups"
+        );
     }
 }
